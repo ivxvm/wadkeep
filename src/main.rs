@@ -1,4 +1,4 @@
-use crossterm::event::{Event, KeyCode, KeyEventKind};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use crustywad::Wad;
 use ratatui::{
     DefaultTerminal, Frame,
@@ -8,12 +8,27 @@ use ratatui::{
     },
     style::Stylize,
     text::{Line, Text},
-    widgets::{Block, FrameExt, List, ListState},
+    widgets::{Block, FrameExt, List, ListState, Padding},
 };
 use ratatui_explorer::{FileExplorer, FileExplorerBuilder};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum WrapperMode {
+    Env,
+    Bin,
+}
+
+impl ToString for WrapperMode {
+    fn to_string(&self) -> String {
+        match self {
+            WrapperMode::Env => "Env".to_string(),
+            WrapperMode::Bin => "Bin".to_string(),
+        }
+    }
+}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Profile {
@@ -21,9 +36,9 @@ struct Profile {
     sourceport: Option<String>,
     iwad: Option<String>,
     files: Vec<String>,
-    use_umu: bool,
-    use_mangohud: bool,
-    use_primerun: bool,
+    mangohud_mode: Option<WrapperMode>,
+    primerun_mode: Option<WrapperMode>,
+    umu_protonpath: Option<String>,
     #[serde(skip)]
     primary_file: Option<String>,
     #[serde(skip)]
@@ -166,10 +181,10 @@ fn render_main_screen(state: &State, frame: &mut Frame) {
     let active_profile_files = active_profile.map(|p| p.files.clone()).unwrap_or_default();
 
     let profile_details_layout = Layout::vertical(vec![
-        Length(3),
-        Length(3),
-        Length(u16::max(active_profile_files.len() as u16 + 2, 3)),
-        Fill(1),
+        Length(5),
+        Length(5),
+        Length(u16::max(active_profile_files.len() as u16 + 4, 5)),
+        Length(7),
         Fill(1),
     ]);
     let [
@@ -199,6 +214,7 @@ fn render_main_screen(state: &State, frame: &mut Frame) {
         ]
     };
     let profiles_block = Block::bordered()
+        .padding(Padding::uniform(1))
         .title(" Profile ".bold())
         .title_bottom(Line::from(profiles_instructions).centered());
     let profiles_inner_area = profiles_block.inner(profiles_area);
@@ -209,8 +225,9 @@ fn render_main_screen(state: &State, frame: &mut Frame) {
     frame.render_widget(profiles_block, profiles_area);
     frame.render_stateful_widget(profiles_list, profiles_inner_area, &mut profiles_list_state);
 
-    let sourceport_block =
-        Block::bordered().title(Line::from(vec![" S: ".blue().bold(), "Sourceport ".bold()]));
+    let sourceport_block = Block::bordered()
+        .padding(Padding::uniform(1))
+        .title(Line::from(vec![" S: ".blue().bold(), "Sourceport ".bold()]));
     let sourceport_inner_area = sourceport_block.inner(sourceport_area);
     let sourceport_path = active_profile
         .and_then(|p| p.sourceport.clone())
@@ -219,8 +236,9 @@ fn render_main_screen(state: &State, frame: &mut Frame) {
     frame.render_widget(sourceport_block, sourceport_area);
     frame.render_widget(Text::from(sourceport_path), sourceport_inner_area);
 
-    let iwad_block =
-        Block::bordered().title(Line::from(vec![" I: ".blue().bold(), "IWAD ".bold()]));
+    let iwad_block = Block::bordered()
+        .padding(Padding::uniform(1))
+        .title(Line::from(vec![" I: ".blue().bold(), "IWAD ".bold()]));
     let iwad_inner_area = iwad_block.inner(iwad_area);
     let iwad_path = active_profile
         .and_then(|p| p.iwad.clone())
@@ -229,17 +247,39 @@ fn render_main_screen(state: &State, frame: &mut Frame) {
     frame.render_widget(iwad_block, iwad_area);
     frame.render_widget(Text::from(iwad_path), iwad_inner_area);
 
-    let files_block =
-        Block::bordered().title(Line::from(vec![" F: ".blue().bold(), "Files ".bold()]));
+    let files_block = Block::bordered()
+        .padding(Padding::uniform(1))
+        .title(Line::from(vec![" F: ".blue().bold(), "Files ".bold()]));
     let files_inner_area = files_block.inner(files_area);
     let files_list = List::new(active_profile_files);
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
     frame.render_widget(files_block, files_area);
     frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);
 
-    let wrappers_block =
-        Block::bordered().title(Line::from(vec![" W: ".blue().bold(), "Wrappers ".bold()]));
-    frame.render_widget(wrappers_block, wrappers_area);
+    let wrappers_block = Block::bordered()
+        .padding(Padding::uniform(1))
+        .title(Line::from(vec![" Wrappers ".bold()]));
+    frame.render_widget(&wrappers_block, wrappers_area);
+    frame.render_widget(
+        List::new(vec![
+            Line::from(vec![
+                "M: ".blue().bold(),
+                "Mangohud:  ".into(),
+                active_profile
+                    .and_then(|p| p.mangohud_mode.map(|m| m.to_string().green()))
+                    .unwrap_or("No".red()),
+            ]),
+            Line::from(vec![
+                "P: ".blue().bold(),
+                "Prime-Run: ".into(),
+                active_profile
+                    .and_then(|p| p.primerun_mode.map(|m| m.to_string().green()))
+                    .unwrap_or("No".red()),
+            ]),
+            Line::from(vec!["U: ".blue().bold(), "Umu-Run:   ".into(), "No".red()]),
+        ]),
+        wrappers_block.inner(wrappers_area),
+    );
 
     let extra_block = Block::bordered()
         .title(Line::from(vec![" E: ".blue().bold(), "Extra ".bold()]))
@@ -340,7 +380,7 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                 state.should_confirm_deletion = false;
             } else {
                 let profiles_count = state.profiles.len();
-                let active_profile = state.profiles.get(state.active_profile_idx);
+                let mut active_profile = state.profiles.get_mut(state.active_profile_idx);
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
                     KeyCode::Up => handle_profile_nav(&mut state, -1),
@@ -374,8 +414,15 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                     KeyCode::Char('f') if profiles_count > 0 => {
                         state.active_screen = Screen::FileManager;
                     }
-                    KeyCode::Char('w') if profiles_count > 0 => {
-                        // state.active_screen = Screen::WrapperManager;
+                    KeyCode::Char('m') if profiles_count > 0 => {
+                        if let Some(profile) = &mut active_profile {
+                            profile.mangohud_mode = toggle_wrapper_mode(profile.mangohud_mode);
+                        }
+                    }
+                    KeyCode::Char('p') if profiles_count > 0 => {
+                        if let Some(profile) = &mut active_profile {
+                            profile.primerun_mode = toggle_wrapper_mode(profile.primerun_mode);
+                        }
                     }
                     _ => {}
                 }
@@ -494,9 +541,9 @@ fn create_new_profile(state: &State) -> Profile {
         Profile {
             sourceport: last_profile.sourceport.clone(),
             iwad: last_profile.iwad.clone(),
-            use_umu: last_profile.use_umu,
-            use_mangohud: last_profile.use_mangohud,
-            use_primerun: last_profile.use_primerun,
+            mangohud_mode: last_profile.mangohud_mode,
+            primerun_mode: last_profile.primerun_mode,
+            umu_protonpath: last_profile.umu_protonpath.clone(),
             ..default_profile
         }
     } else {
@@ -555,5 +602,13 @@ fn try_open_folder(file_explorer: &mut FileExplorer) -> bool {
             .map_or(false, |_| true)
     } else {
         false
+    }
+}
+
+fn toggle_wrapper_mode(mode: Option<WrapperMode>) -> Option<WrapperMode> {
+    match mode {
+        None => Some(WrapperMode::Env),
+        Some(WrapperMode::Env) => Some(WrapperMode::Bin),
+        Some(WrapperMode::Bin) => None,
     }
 }
