@@ -1,10 +1,9 @@
 use arboard::Clipboard;
-use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEventKind};
 use crustywad::Wad;
 use ratatui::{
     DefaultTerminal, Frame,
     layout::{
-        Alignment,
         Constraint::{Fill, Length},
         Layout,
     },
@@ -15,7 +14,10 @@ use ratatui::{
 use ratatui_explorer::{FileExplorer, FileExplorerBuilder};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 enum WrapperMode {
@@ -51,51 +53,51 @@ struct Profile {
 
 impl Profile {
     fn invalidate(&mut self) {
-        if let Some((file, wad)) = find_primary_game_file(&self.files) {
-            self.title = Path::new(&file)
-                .file_stem()
-                .and_then(|f| f.to_str())
-                .unwrap_or("New profile")
-                .to_string();
-            self.primary_file = Some(file);
-            self.primary_wad = Some(wad);
-            self.is_initialized = true;
-        }
+        let (file, wad) = find_primary_game_file(&self.files);
+        self.title = file
+            .as_ref()
+            .and_then(|f| Path::new(f).file_stem())
+            .and_then(|f| f.to_str())
+            .unwrap_or("New profile")
+            .to_string();
+        self.primary_file = file.clone();
+        self.primary_wad = wad;
+        self.is_initialized = true;
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
-enum Area {
-    Profiles,
-    Settings,
-    Stats,
-}
-
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 enum Screen {
+    #[default]
     Main,
     SourceportPicker,
     IwadPicker,
     FileManager,
-    FilePicker,
-    WrapperManager,
+    ProtonPicker,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 enum FileManagerScreen {
+    #[default]
     Main,
     AddFile,
     ModifyFile,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 struct State {
     active_profile_idx: usize,
+    #[serde(skip)]
     active_file_idx: usize,
-    active_area: Area,
+    #[serde(skip)]
+    active_proton_idx: usize,
+    #[serde(skip)]
     active_screen: Screen,
+    #[serde(skip)]
     active_file_manager_screen: FileManagerScreen,
+    #[serde(skip)]
     should_exit: bool,
+    #[serde(skip)]
     should_confirm_deletion: bool,
     profiles: Vec<Profile>,
     recent_sourceports: Vec<String>,
@@ -109,27 +111,8 @@ struct Context {
     file_explorer: FileExplorer,
     clipboard: Clipboard,
     commandline: Option<Command>,
+    proton_runners: Vec<PathBuf>,
     home_path: String,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        State {
-            active_profile_idx: 0,
-            active_file_idx: 0,
-            should_exit: false,
-            should_confirm_deletion: false,
-            active_area: Area::Profiles,
-            active_screen: Screen::Main,
-            active_file_manager_screen: FileManagerScreen::Main,
-            profiles: vec![],
-            recent_sourceports: vec![],
-            recent_iwads: vec![],
-            last_sourceport_path: None,
-            last_iwad_path: None,
-            last_file_path: None,
-        }
-    }
 }
 
 fn main() -> color_eyre::Result<()> {
@@ -142,6 +125,8 @@ fn main() -> color_eyre::Result<()> {
 fn app(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
     let mut state: State = confy::load("avtui", None).unwrap_or_default();
     state.should_exit = false;
+    state.active_file_idx = 0;
+    state.active_proton_idx = 0;
     state.active_screen = Screen::Main;
     let mut context = Context {
         file_explorer: FileExplorerBuilder::build_with_theme(
@@ -149,6 +134,7 @@ fn app(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
         )?,
         clipboard: Clipboard::new().unwrap(),
         commandline: None,
+        proton_runners: Vec::new(),
         home_path: std::env::home_dir()
             .and_then(|b| b.to_str().map(|s| s.to_string()))
             .unwrap_or_else(|| "/".to_owned()),
@@ -169,12 +155,15 @@ fn render(state: &State, context: &mut Context, frame: &mut Frame) {
         Screen::Main => {
             render_main_screen(state, context, frame);
         }
+        Screen::SourceportPicker | Screen::IwadPicker => {
+            frame.render_widget_ref(context.file_explorer.widget(), frame.area())
+        }
         Screen::FileManager => match state.active_file_manager_screen {
             FileManagerScreen::Main => render_file_manager_screen(state, frame),
             _ => frame.render_widget_ref(context.file_explorer.widget(), frame.area()),
         },
-        Screen::SourceportPicker | Screen::IwadPicker => {
-            frame.render_widget_ref(context.file_explorer.widget(), frame.area())
+        Screen::ProtonPicker => {
+            render_proton_picker_screen(state, context, frame);
         }
         _ => {}
     }
@@ -285,7 +274,19 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
                     .and_then(|p| p.primerun_mode.map(|m| m.to_string().green()))
                     .unwrap_or("No".red()),
             ]),
-            Line::from(vec!["U: ".blue().bold(), "Umu-Run:   ".into(), "No".red()]),
+            Line::from(vec![
+                "U: ".blue().bold(),
+                "Umu-Run:   ".into(),
+                active_profile
+                    .and_then(|p| p.umu_protonpath.as_ref())
+                    .and_then(|p| {
+                        Path::new(p)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.to_string())
+                    })
+                    .map_or("No".red(), |p| p.green()),
+            ]),
         ]),
         wrappers_block.inner(wrappers_area),
     );
@@ -303,7 +304,6 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
             .title(Line::from(vec![" Commandline ".bold()]))
             .title_bottom(Line::from(vec![" C: ".blue().bold(), "Copy ".into()]).right_aligned()),
     )
-    // .alignment(Alignment::Center)
     .wrap(Wrap { trim: true });
     frame.render_widget(commandline_paragraph, commandline_area);
 
@@ -323,10 +323,8 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
 
 fn render_file_manager_screen(state: &State, frame: &mut Frame) {
     let files_instructions = vec![
-        " Up:".blue().bold(),
-        " Prev ".into(),
-        "Down:".blue().bold(),
-        " Next ".into(),
+        " Up/Down:".blue().bold(),
+        " Prev/Next ".into(),
         "A:".blue().bold(),
         " Add ".into(),
         "D: ".blue().bold(),
@@ -347,10 +345,36 @@ fn render_file_manager_screen(state: &State, frame: &mut Frame) {
     frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);
 }
 
+fn render_proton_picker_screen(state: &State, context: &Context, frame: &mut Frame) {
+    let instructions = vec![
+        " Up/Down:".blue().bold(),
+        " Prev/Next ".into(),
+        " Enter:".blue().bold(),
+        " Select ".into(),
+        "Q:".blue().bold(),
+        " Quit ".into(),
+    ];
+    let protons_list = List::new(
+        context
+            .proton_runners
+            .iter()
+            .filter_map(|p| p.file_stem().and_then(|f| f.to_str().map(Line::from))),
+    )
+    .highlight_symbol("> ");
+    let mut protons_list_state = ListState::default().with_selected(Some(state.active_proton_idx));
+    let protons_block = Block::bordered()
+        .title(" Protons ".bold())
+        .title_bottom(Line::from(instructions).centered());
+    let protons_inner_area = protons_block.inner(frame.area());
+    frame.render_widget(protons_block, frame.area());
+    frame.render_stateful_widget(protons_list, protons_inner_area, &mut protons_list_state);
+}
+
 fn handle_event(event: &Event, mut state: &mut State, context: &mut Context) {
     match state.active_screen {
         Screen::Main => handle_main_screen_event(&event, &mut state, context),
         Screen::FileManager => handle_file_manager_event(&event, &mut state, context),
+        Screen::ProtonPicker => handle_proton_picker_event(&event, &mut state, context),
         Screen::SourceportPicker | Screen::IwadPicker => {
             if let Event::Key(k) = event
                 && k.kind == KeyEventKind::Press
@@ -442,6 +466,10 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                     }
                     KeyCode::Char('f') if profiles_count > 0 => {
                         state.active_screen = Screen::FileManager;
+                    }
+                    KeyCode::Char('u') if profiles_count > 0 => {
+                        context.proton_runners = find_installed_proton_runners();
+                        state.active_screen = Screen::ProtonPicker;
                     }
                     KeyCode::Char('c') if profiles_count > 0 => {
                         if let Some(cmd) = context.commandline.as_ref() {
@@ -539,6 +567,29 @@ fn handle_file_manager_event(event: &Event, mut state: &mut State, context: &mut
     }
 }
 
+fn handle_proton_picker_event(event: &Event, mut state: &mut State, context: &mut Context) {
+    match event {
+        Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
+            KeyCode::Char('q') | KeyCode::Esc => {
+                state.active_screen = Screen::Main;
+            }
+            KeyCode::Enter => {
+                state.profiles[state.active_profile_idx].umu_protonpath = Some(
+                    context.proton_runners[state.active_proton_idx]
+                        .to_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                );
+                state.active_screen = Screen::Main;
+            }
+            KeyCode::Up => handle_proton_picker_nav(&mut state, context, -1),
+            KeyCode::Down => handle_proton_picker_nav(&mut state, context, 1),
+            _ => {}
+        },
+        _ => {}
+    }
+}
+
 fn handle_profile_nav(state: &mut State, offset: i32) {
     let new_idx = (state.active_profile_idx as i32) + offset;
     if new_idx < 0 {
@@ -563,6 +614,18 @@ fn handle_file_manager_nav(state: &mut State, offset: i32) {
         state.active_file_idx = 0;
     } else {
         state.active_file_idx = new_idx as usize;
+    }
+}
+
+fn handle_proton_picker_nav(state: &mut State, context: &Context, offset: i32) {
+    // let active_profile = &state.profiles[state.active_profile_idx];
+    let new_idx = (state.active_proton_idx as i32) + offset;
+    if new_idx < 0 {
+        state.active_proton_idx = context.proton_runners.len() - 1;
+    } else if new_idx >= context.proton_runners.len() as i32 {
+        state.active_proton_idx = 0;
+    } else {
+        state.active_proton_idx = new_idx as usize;
     }
 }
 
@@ -597,21 +660,23 @@ fn cd_to_path_or_home(path: Option<String>, context: &mut Context) {
     }
 }
 
-fn find_primary_game_file(paths: &[String]) -> Option<(String, Wad)> {
+fn find_primary_game_file(paths: &[String]) -> (Option<String>, Option<Wad>) {
     let re = Regex::new(r"^MAP\d\d$").unwrap();
     for path in paths {
         let p = Path::new(&path);
-        if let Some(ext) = p.extension()
-            && ext == "wad"
-        {
-            if let Ok(wad) = Wad::from_path_mapped(p)
-                && wad.lumps().iter().any(|l| re.is_match(l.name()))
-            {
-                return Some((path.clone(), wad));
+        if let (Some(ext), Some(name)) = (p.extension(), p.file_stem()) {
+            if ext == "wad" {
+                if let Ok(wad) = Wad::from_path_mapped(p)
+                    && wad.lumps().iter().any(|l| re.is_match(l.name()))
+                {
+                    return (Some(path.clone()), Some(wad));
+                }
+            } else if ext == "pk3" && name != "brightmaps" && name != "lights" {
+                return (Some(path.clone()), None);
             }
         }
     }
-    None
+    (None, None)
 }
 
 fn jump_to_letter(file_explorer: &mut FileExplorer, letter: char) {
@@ -649,7 +714,7 @@ fn toggle_wrapper_mode(mode: Option<WrapperMode>) -> Option<WrapperMode> {
     }
 }
 
-fn find_installed_proton_runners() -> Vec<String> {
+fn find_installed_proton_runners() -> Vec<PathBuf> {
     let home = std::env::var("HOME").unwrap_or_default();
     if home.is_empty() {
         return Vec::new();
@@ -663,7 +728,7 @@ fn find_installed_proton_runners() -> Vec<String> {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 if entry.path().is_dir() {
-                    options.push(entry.path().to_str().unwrap_or_default().to_owned());
+                    options.push(entry.path().to_path_buf());
                 }
             }
         }
@@ -675,12 +740,12 @@ fn find_installed_proton_runners() -> Vec<String> {
                 if let Some(name) = entry.file_name().to_str()
                     && name.contains("Proton")
                 {
-                    options.push(entry.path().to_str().unwrap_or_default().to_owned());
+                    options.push(entry.path().to_path_buf());
                 }
             }
         }
     }
-    options.into_iter().collect()
+    options
 }
 
 fn build_cmd(state: &State) -> Option<Command> {
