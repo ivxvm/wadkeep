@@ -1,21 +1,23 @@
+use arboard::Clipboard;
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use crustywad::Wad;
 use ratatui::{
     DefaultTerminal, Frame,
     layout::{
+        Alignment,
         Constraint::{Fill, Length},
         Layout,
     },
     style::Stylize,
     text::{Line, Text},
-    widgets::{Block, FrameExt, List, ListState, Padding},
+    widgets::{Block, FrameExt, List, ListState, Padding, Paragraph, Wrap},
 };
 use ratatui_explorer::{FileExplorer, FileExplorerBuilder};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{path::Path, process::Command};
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 enum WrapperMode {
     Env,
     Bin,
@@ -105,6 +107,8 @@ struct State {
 
 struct Context {
     file_explorer: FileExplorer,
+    clipboard: Clipboard,
+    commandline: Option<Command>,
     home_path: String,
 }
 
@@ -143,11 +147,14 @@ fn app(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
         file_explorer: FileExplorerBuilder::build_with_theme(
             ratatui_explorer::Theme::default().add_default_title(),
         )?,
+        clipboard: Clipboard::new().unwrap(),
+        commandline: None,
         home_path: std::env::home_dir()
             .and_then(|b| b.to_str().map(|s| s.to_string()))
             .unwrap_or_else(|| "/".to_owned()),
     };
     loop {
+        context.commandline = build_cmd(&state);
         terminal.draw(|frame| render(&state, &mut context, frame))?;
         handle_event(&crossterm::event::read()?, &mut state, &mut context);
         confy::store("avtui", None, &state).unwrap();
@@ -160,7 +167,7 @@ fn app(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
 fn render(state: &State, context: &mut Context, frame: &mut Frame) {
     match state.active_screen {
         Screen::Main => {
-            render_main_screen(state, frame);
+            render_main_screen(state, context, frame);
         }
         Screen::FileManager => match state.active_file_manager_screen {
             FileManagerScreen::Main => render_file_manager_screen(state, frame),
@@ -173,7 +180,7 @@ fn render(state: &State, context: &mut Context, frame: &mut Frame) {
     }
 }
 
-fn render_main_screen(state: &State, frame: &mut Frame) {
+fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     let main_layout = Layout::horizontal([Fill(1); 2]);
     let [profiles_area, details_area] = main_layout.areas(frame.area());
 
@@ -186,12 +193,14 @@ fn render_main_screen(state: &State, frame: &mut Frame) {
         Length(u16::max(active_profile_files.len() as u16 + 4, 5)),
         Length(7),
         Fill(1),
+        Fill(1),
     ]);
     let [
         sourceport_area,
         iwad_area,
         files_area,
         wrappers_area,
+        commandline_area,
         extra_area,
     ] = profile_details_layout.areas(details_area);
 
@@ -251,7 +260,7 @@ fn render_main_screen(state: &State, frame: &mut Frame) {
         .padding(Padding::uniform(1))
         .title(Line::from(vec![" F: ".blue().bold(), "Files ".bold()]));
     let files_inner_area = files_block.inner(files_area);
-    let files_list = List::new(active_profile_files);
+    let files_list = List::new(active_profile_files.into_iter().map(|f| f.yellow()));
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
     frame.render_widget(files_block, files_area);
     frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);
@@ -280,6 +289,23 @@ fn render_main_screen(state: &State, frame: &mut Frame) {
         ]),
         wrappers_block.inner(wrappers_area),
     );
+
+    let commandline_paragraph = Paragraph::new(
+        context
+            .commandline
+            .as_ref()
+            .map(|c| format!("{:?}", c))
+            .unwrap_or_default(),
+    )
+    .block(
+        Block::bordered()
+            .padding(Padding::uniform(1))
+            .title(Line::from(vec![" Commandline ".bold()]))
+            .title_bottom(Line::from(vec![" C: ".blue().bold(), "Copy ".into()]).right_aligned()),
+    )
+    // .alignment(Alignment::Center)
+    .wrap(Wrap { trim: true });
+    frame.render_widget(commandline_paragraph, commandline_area);
 
     let extra_block = Block::bordered()
         .title(Line::from(vec![" E: ".blue().bold(), "Extra ".bold()]))
@@ -371,7 +397,9 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                 match k.code {
                     KeyCode::Char('d') => {
                         state.profiles.remove(state.active_profile_idx);
-                        if state.active_profile_idx == state.profiles.len() {
+                        if state.active_profile_idx == state.profiles.len()
+                            && state.active_profile_idx > 0
+                        {
                             state.active_profile_idx -= 1;
                         }
                     }
@@ -387,6 +415,7 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                     KeyCode::Down => handle_profile_nav(&mut state, 1),
                     KeyCode::Char('a') => {
                         state.profiles.push(create_new_profile(state));
+                        state.active_profile_idx = state.profiles.len() - 1;
                     }
                     KeyCode::Char('d') => {
                         state.should_confirm_deletion = true;
@@ -413,6 +442,11 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                     }
                     KeyCode::Char('f') if profiles_count > 0 => {
                         state.active_screen = Screen::FileManager;
+                    }
+                    KeyCode::Char('c') if profiles_count > 0 => {
+                        if let Some(cmd) = context.commandline.as_ref() {
+                            context.clipboard.set_text(format!("{:?}", cmd)).unwrap();
+                        }
                     }
                     KeyCode::Char('m') if profiles_count > 0 => {
                         if let Some(profile) = &mut active_profile {
@@ -535,15 +569,17 @@ fn handle_file_manager_nav(state: &mut State, offset: i32) {
 fn create_new_profile(state: &State) -> Profile {
     let default_profile = Profile {
         title: "New profile".to_string(),
+        sourceport: state.last_sourceport_path.clone(),
+        iwad: state.last_iwad_path.clone(),
         ..Default::default()
     };
-    if let Some(last_profile) = state.profiles.last() {
+    if let Some(profile) = state.profiles.get(state.active_profile_idx) {
         Profile {
-            sourceport: last_profile.sourceport.clone(),
-            iwad: last_profile.iwad.clone(),
-            mangohud_mode: last_profile.mangohud_mode,
-            primerun_mode: last_profile.primerun_mode,
-            umu_protonpath: last_profile.umu_protonpath.clone(),
+            sourceport: profile.sourceport.clone(),
+            iwad: profile.iwad.clone(),
+            mangohud_mode: profile.mangohud_mode,
+            primerun_mode: profile.primerun_mode,
+            umu_protonpath: profile.umu_protonpath.clone(),
             ..default_profile
         }
     } else {
@@ -611,4 +647,73 @@ fn toggle_wrapper_mode(mode: Option<WrapperMode>) -> Option<WrapperMode> {
         Some(WrapperMode::Env) => Some(WrapperMode::Bin),
         Some(WrapperMode::Bin) => None,
     }
+}
+
+fn find_installed_proton_runners() -> Vec<String> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    if home.is_empty() {
+        return Vec::new();
+    }
+    let mut options = Vec::new();
+    let compat_tool_dirs = [
+        format!("{home}/.steam/steam/compatibilitytools.d"),
+        format!("{home}/.var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d"),
+    ];
+    for dir in compat_tool_dirs {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                if entry.path().is_dir() {
+                    options.push(entry.path().to_str().unwrap_or_default().to_owned());
+                }
+            }
+        }
+    }
+    let common_dir = format!("{home}/.steam/steam/steamapps/common");
+    if let Ok(entries) = std::fs::read_dir(common_dir) {
+        for entry in entries.flatten() {
+            if entry.path().is_dir() {
+                if let Some(name) = entry.file_name().to_str()
+                    && name.contains("Proton")
+                {
+                    options.push(entry.path().to_str().unwrap_or_default().to_owned());
+                }
+            }
+        }
+    }
+    options.into_iter().collect()
+}
+
+fn build_cmd(state: &State) -> Option<Command> {
+    let active_profile = state.profiles.get(state.active_profile_idx)?;
+    let sourceport = active_profile.sourceport.as_ref()?;
+    let iwad = active_profile.iwad.as_ref()?;
+    let mut argv: Vec<&str> = Vec::new();
+    if active_profile.mangohud_mode == Some(WrapperMode::Bin) {
+        argv.push("mangohud");
+    }
+    if active_profile.primerun_mode == Some(WrapperMode::Bin) {
+        argv.push("prime-run");
+    }
+    if active_profile.umu_protonpath.is_some() {
+        argv.push("umu-run");
+    }
+    argv.push(sourceport.as_str());
+    argv.push("-iwad");
+    argv.push(iwad.as_str());
+    argv.push("-file");
+    argv.extend(active_profile.files.iter().map(String::as_str));
+    let mut cmd = Command::new(argv[0]);
+    cmd.args(&argv[1..]);
+    if let Some(protonpath) = &active_profile.umu_protonpath {
+        cmd.env("PROTONPATH", protonpath);
+    }
+    if active_profile.mangohud_mode == Some(WrapperMode::Env) {
+        cmd.env("MANGOHUD", "1");
+    }
+    if active_profile.primerun_mode == Some(WrapperMode::Env) {
+        cmd.env("__NV_PRIME_RENDER_OFFLOAD", "1")
+            .env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
+            .env("__VK_LAYER_NV_optimus", "NVIDIA_only");
+    }
+    Some(cmd)
 }
