@@ -1,5 +1,5 @@
 use arboard::Clipboard;
-use crossterm::event::{Event, KeyCode, KeyEventKind};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use crustywad::Wad;
 use ratatui::{
     DefaultTerminal, Frame,
@@ -435,8 +435,20 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                 let mut active_profile = state.profiles.get_mut(state.active_profile_idx);
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
-                    KeyCode::Up | KeyCode::Char('k') => handle_profile_nav(&mut state, -1),
-                    KeyCode::Down | KeyCode::Char('j') => handle_profile_nav(&mut state, 1),
+                    KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
+                        if k.modifiers.contains(KeyModifiers::SHIFT) {
+                            handle_profile_swap(&mut state, -1);
+                        } else {
+                            handle_profile_nav(&mut state, -1);
+                        }
+                    }
+                    KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
+                        if k.modifiers.contains(KeyModifiers::SHIFT) {
+                            handle_profile_swap(&mut state, 1);
+                        } else {
+                            handle_profile_nav(&mut state, 1);
+                        }
+                    }
                     KeyCode::Char('r') => {
                         if let Some(cmd) = &mut context.commandline {
                             cmd.spawn().unwrap();
@@ -524,8 +536,20 @@ fn handle_file_manager_event(event: &Event, mut state: &mut State, context: &mut
                     active_profile.invalidate();
                     state.active_screen = Screen::Main;
                 }
-                KeyCode::Up | KeyCode::Char('k') => handle_file_manager_nav(&mut state, -1),
-                KeyCode::Down | KeyCode::Char('j') => handle_file_manager_nav(&mut state, 1),
+                KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
+                    if k.modifiers.contains(KeyModifiers::SHIFT) {
+                        handle_file_manager_swap(&mut state, -1);
+                    } else {
+                        handle_file_manager_nav(&mut state, -1);
+                    };
+                }
+                KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
+                    if k.modifiers.contains(KeyModifiers::SHIFT) {
+                        handle_file_manager_swap(&mut state, 1);
+                    } else {
+                        handle_file_manager_nav(&mut state, 1);
+                    };
+                }
                 KeyCode::Char('a') => {
                     cd_to_path_or_home(active_file, context);
                     state.active_file_manager_screen = FileManagerScreen::AddFile;
@@ -605,43 +629,51 @@ fn handle_proton_picker_event(event: &Event, mut state: &mut State, context: &mu
     }
 }
 
-fn handle_profile_nav(state: &mut State, offset: i32) {
-    let new_idx = (state.active_profile_idx as i32) + offset;
+fn wrap_index_offset(index: usize, offset: i32, total: usize) -> usize {
+    let new_idx = (index as i32) + offset;
     if new_idx < 0 {
-        state.active_profile_idx = state.profiles.len() - 1;
-    } else if new_idx >= state.profiles.len() as i32 {
-        state.active_profile_idx = 0;
+        total - 1
+    } else if new_idx >= total as i32 {
+        0
     } else {
-        state.active_profile_idx = new_idx as usize;
+        new_idx as usize
     }
+}
+
+fn handle_profile_nav(state: &mut State, offset: i32) {
+    state.active_profile_idx =
+        wrap_index_offset(state.active_profile_idx, offset, state.profiles.len());
     let active_profile = &mut state.profiles[state.active_profile_idx];
     if !active_profile.is_initialized {
         active_profile.invalidate();
     }
 }
 
+fn handle_profile_swap(state: &mut State, offset: i32) {
+    let new_idx = wrap_index_offset(state.active_profile_idx, offset, state.profiles.len());
+    state.profiles.swap(state.active_profile_idx, new_idx);
+    state.active_profile_idx = new_idx;
+}
+
 fn handle_file_manager_nav(state: &mut State, offset: i32) {
     let active_profile = &state.profiles[state.active_profile_idx];
-    let new_idx = (state.active_file_idx as i32) + offset;
-    if new_idx < 0 {
-        state.active_file_idx = active_profile.files.len() - 1;
-    } else if new_idx >= active_profile.files.len() as i32 {
-        state.active_file_idx = 0;
-    } else {
-        state.active_file_idx = new_idx as usize;
-    }
+    state.active_file_idx =
+        wrap_index_offset(state.active_file_idx, offset, active_profile.files.len());
+}
+
+fn handle_file_manager_swap(state: &mut State, offset: i32) {
+    let active_profile = &mut state.profiles[state.active_profile_idx];
+    let new_idx = wrap_index_offset(state.active_file_idx, offset, active_profile.files.len());
+    active_profile.files.swap(state.active_file_idx, new_idx);
+    state.active_file_idx = new_idx;
 }
 
 fn handle_proton_picker_nav(state: &mut State, context: &Context, offset: i32) {
-    // let active_profile = &state.profiles[state.active_profile_idx];
-    let new_idx = (state.active_proton_idx as i32) + offset;
-    if new_idx < 0 {
-        state.active_proton_idx = context.proton_runners.len() - 1;
-    } else if new_idx >= context.proton_runners.len() as i32 {
-        state.active_proton_idx = 0;
-    } else {
-        state.active_proton_idx = new_idx as usize;
-    }
+    state.active_proton_idx = wrap_index_offset(
+        state.active_proton_idx,
+        offset,
+        context.proton_runners.len(),
+    );
 }
 
 fn create_new_profile(state: &State) -> Profile {
