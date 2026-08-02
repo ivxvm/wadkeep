@@ -435,8 +435,8 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                 let mut active_profile = state.profiles.get_mut(state.active_profile_idx);
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
-                    KeyCode::Up => handle_profile_nav(&mut state, -1),
-                    KeyCode::Down => handle_profile_nav(&mut state, 1),
+                    KeyCode::Up | KeyCode::Char('k') => handle_profile_nav(&mut state, -1),
+                    KeyCode::Down | KeyCode::Char('j') => handle_profile_nav(&mut state, 1),
                     KeyCode::Char('a') => {
                         state.profiles.push(create_new_profile(state));
                         state.active_profile_idx = state.profiles.len() - 1;
@@ -519,8 +519,8 @@ fn handle_file_manager_event(event: &Event, mut state: &mut State, context: &mut
                     active_profile.invalidate();
                     state.active_screen = Screen::Main;
                 }
-                KeyCode::Up => handle_file_manager_nav(&mut state, -1),
-                KeyCode::Down => handle_file_manager_nav(&mut state, 1),
+                KeyCode::Up | KeyCode::Char('k') => handle_file_manager_nav(&mut state, -1),
+                KeyCode::Down | KeyCode::Char('j') => handle_file_manager_nav(&mut state, 1),
                 KeyCode::Char('a') => {
                     cd_to_path_or_home(active_file, context);
                     state.active_file_manager_screen = FileManagerScreen::AddFile;
@@ -592,8 +592,8 @@ fn handle_proton_picker_event(event: &Event, mut state: &mut State, context: &mu
                 );
                 state.active_screen = Screen::Main;
             }
-            KeyCode::Up => handle_proton_picker_nav(&mut state, context, -1),
-            KeyCode::Down => handle_proton_picker_nav(&mut state, context, 1),
+            KeyCode::Up | KeyCode::Char('k') => handle_proton_picker_nav(&mut state, context, -1),
+            KeyCode::Down | KeyCode::Char('j') => handle_proton_picker_nav(&mut state, context, 1),
             _ => {}
         },
         _ => {}
