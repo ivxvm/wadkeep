@@ -437,6 +437,11 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
                     KeyCode::Up | KeyCode::Char('k') => handle_profile_nav(&mut state, -1),
                     KeyCode::Down | KeyCode::Char('j') => handle_profile_nav(&mut state, 1),
+                    KeyCode::Char('r') => {
+                        if let Some(cmd) = &mut context.commandline {
+                            cmd.spawn().unwrap();
+                        }
+                    }
                     KeyCode::Char('a') => {
                         state.profiles.push(create_new_profile(state));
                         state.active_profile_idx = state.profiles.len() - 1;
