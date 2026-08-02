@@ -469,6 +469,16 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                     }
                     KeyCode::Char('u') if profiles_count > 0 => {
                         context.proton_runners = find_installed_proton_runners();
+                        if let Some(profile) = &active_profile {
+                            state.active_proton_idx = context
+                                .proton_runners
+                                .iter()
+                                .enumerate()
+                                .find(|(_, r)| {
+                                    profile.umu_protonpath.as_ref().map_or(false, |p| *r == p)
+                                })
+                                .map_or(0, |(i, _)| i);
+                        }
                         state.active_screen = Screen::ProtonPicker;
                     }
                     KeyCode::Char('c') if profiles_count > 0 => {
