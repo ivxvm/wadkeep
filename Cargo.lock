@@ -102,6 +102,7 @@ name = "avtui"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "chrono",
  "cli-log",
  "color-eyre",
  "confy",
@@ -258,6 +259,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link",
 ]

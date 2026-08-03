@@ -1,5 +1,9 @@
 use arboard::Clipboard;
-use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use chrono::prelude::*;
+use crossterm::{
+    event::{Event, KeyCode, KeyEventKind, KeyModifiers},
+    terminal,
+};
 use crustywad::Wad;
 use ratatui::{
     DefaultTerminal, Frame,
@@ -15,8 +19,12 @@ use ratatui_explorer::{FileExplorer, FileExplorerBuilder};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
+    fmt::Debug,
+    ops::Add,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
+    time::{Duration, Instant, SystemTime},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -40,6 +48,9 @@ struct Profile {
     sourceport: Option<String>,
     iwad: Option<String>,
     files: Vec<String>,
+    created_at: DateTime<Local>,
+    total_playtime: Duration,
+    last_session_playtime: Duration,
     mangohud_mode: Option<WrapperMode>,
     primerun_mode: Option<WrapperMode>,
     umu_protonpath: Option<String>,
@@ -99,6 +110,8 @@ struct State {
     should_exit: bool,
     #[serde(skip)]
     should_confirm_deletion: bool,
+    #[serde(skip)]
+    needs_screen_refresh: bool,
     profiles: Vec<Profile>,
     recent_sourceports: Vec<String>,
     recent_iwads: Vec<String>,
@@ -144,6 +157,10 @@ fn app(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
         terminal.draw(|frame| render(&state, &mut context, frame))?;
         handle_event(&crossterm::event::read()?, &mut state, &mut context);
         confy::store("avtui", None, &state).unwrap();
+        if state.needs_screen_refresh {
+            terminal.clear().unwrap();
+            state.needs_screen_refresh = false;
+        }
         if state.should_exit {
             break Ok(());
         }
@@ -183,12 +200,14 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         Length(7),
         Fill(1),
         Fill(1),
+        Fill(1),
     ]);
     let [
         sourceport_area,
         iwad_area,
         files_area,
         wrappers_area,
+        stats_area,
         commandline_area,
         extra_area,
     ] = profile_details_layout.areas(details_area);
@@ -291,6 +310,34 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         wrappers_block.inner(wrappers_area),
     );
 
+    let stats_block = Block::bordered()
+        .padding(Padding::uniform(1))
+        .title(" Stats ".bold());
+    frame.render_widget(&stats_block, stats_area);
+    frame.render_widget(
+        List::new(vec![
+            Line::from(format!(
+                "Last session: {}",
+                active_profile.map_or_else(
+                    || "-".to_string(),
+                    |p| format_playtime(p.last_session_playtime)
+                )
+            )),
+            Line::from(format!(
+                "Total playtime: {}",
+                active_profile
+                    .map_or_else(|| "-".to_string(), |p| format_playtime(p.total_playtime))
+            )),
+            Line::from(format!(
+                "Total playtime: {}",
+                active_profile.map_or_else(
+                    || "-".to_string(),
+                    |p| p.created_at.format("%d %b %Y, %H:%M").to_string()
+                )
+            )),
+        ]),
+        stats_block.inner(stats_area),
+    );
     let commandline_paragraph = Paragraph::new(
         context
             .commandline
@@ -410,7 +457,6 @@ fn handle_event(event: &Event, mut state: &mut State, context: &mut Context) {
                 }
             }
         }
-        _ => {}
     }
 }
 
@@ -450,8 +496,15 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                         }
                     }
                     KeyCode::Char('r') => {
-                        if let Some(cmd) = &mut context.commandline {
-                            cmd.spawn().unwrap();
+                        if let Some(profile) = active_profile {
+                            if let Some(cmd) = &mut context.commandline {
+                                let now = Instant::now();
+                                cmd.spawn().unwrap().wait().unwrap();
+                                profile.last_session_playtime = now.elapsed();
+                                profile.total_playtime =
+                                    profile.total_playtime.add(profile.last_session_playtime);
+                                state.needs_screen_refresh = true;
+                            }
                         }
                     }
                     KeyCode::Char('a') => {
@@ -681,6 +734,7 @@ fn create_new_profile(state: &State) -> Profile {
         title: "New profile".to_string(),
         sourceport: state.last_sourceport_path.clone(),
         iwad: state.last_iwad_path.clone(),
+        created_at: Local::now(),
         ..Default::default()
     };
     if let Some(profile) = state.profiles.get(state.active_profile_idx) {
@@ -828,4 +882,10 @@ fn build_cmd(state: &State) -> Option<Command> {
             .env("__VK_LAYER_NV_optimus", "NVIDIA_only");
     }
     Some(cmd)
+}
+
+fn format_playtime(duration: Duration) -> String {
+    let minutes = duration.as_secs() / 60;
+    let hours = minutes / 60;
+    format!("{}h {}m", hours, minutes)
 }
