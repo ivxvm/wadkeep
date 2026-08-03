@@ -448,8 +448,11 @@ fn handle_event(event: &Event, mut state: &mut State, context: &mut Context) {
                             state.active_screen = Screen::Main;
                         }
                     }
-                    KeyCode::Char(c) => {
+                    KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::CONTROL) => {
                         jump_to_letter(&mut context.file_explorer, c);
+                    }
+                    KeyCode::Tab => {
+                        jump_to_next_file(&mut context.file_explorer);
                     }
                     _ => {
                         context.file_explorer.handle(event).unwrap();
@@ -481,6 +484,9 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                 let mut active_profile = state.profiles.get_mut(state.active_profile_idx);
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
+                    KeyCode::Tab => {
+                        handle_profile_nav(&mut state, 1);
+                    }
                     KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
                         if k.modifiers.contains(KeyModifiers::SHIFT) {
                             handle_profile_swap(&mut state, -1);
@@ -589,6 +595,9 @@ fn handle_file_manager_event(event: &Event, mut state: &mut State, context: &mut
                     active_profile.invalidate();
                     state.active_screen = Screen::Main;
                 }
+                KeyCode::Tab => {
+                    handle_file_manager_nav(&mut state, 1);
+                }
                 KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
                     if k.modifiers.contains(KeyModifiers::SHIFT) {
                         handle_file_manager_swap(&mut state, -1);
@@ -633,8 +642,11 @@ fn handle_file_manager_event(event: &Event, mut state: &mut State, context: &mut
                         state.active_file_manager_screen = FileManagerScreen::Main;
                     }
                 }
-                KeyCode::Char(c) => {
+                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::CONTROL) => {
                     jump_to_letter(&mut context.file_explorer, c);
+                }
+                KeyCode::Tab => {
+                    jump_to_next_file(&mut context.file_explorer);
                 }
                 _ => context.file_explorer.handle(event).unwrap(),
             },
@@ -649,7 +661,10 @@ fn handle_file_manager_event(event: &Event, mut state: &mut State, context: &mut
                         state.active_file_manager_screen = FileManagerScreen::Main;
                     }
                 }
-                KeyCode::Char(c) => {
+                KeyCode::Tab => {
+                    jump_to_next_file(&mut context.file_explorer);
+                }
+                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::CONTROL) => {
                     jump_to_letter(&mut context.file_explorer, c);
                 }
                 _ => context.file_explorer.handle(event).unwrap(),
@@ -795,6 +810,11 @@ fn jump_to_letter(file_explorer: &mut FileExplorer, letter: char) {
             break;
         }
     }
+}
+
+fn jump_to_next_file(file_explorer: &mut FileExplorer) {
+    file_explorer
+        .set_selected_idx((file_explorer.selected_idx() + 1) % file_explorer.files().len());
 }
 
 fn try_open_folder(file_explorer: &mut FileExplorer) -> bool {
