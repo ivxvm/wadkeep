@@ -443,7 +443,8 @@ fn render_proton_picker_screen(state: &State, context: &Context, frame: &mut Fra
         context
             .proton_runners
             .iter()
-            .filter_map(|p| p.file_stem().and_then(|f| f.to_str().map(Line::from))),
+            .filter_map(|p| p.file_stem().and_then(|f| f.to_str().map(|s| s.green())))
+            .chain(std::iter::once("None".red())),
     )
     .highlight_symbol("> ");
     let mut protons_list_state = ListState::default().with_selected(Some(state.active_proton_idx));
@@ -720,12 +721,16 @@ fn handle_proton_picker_event(event: &Event, mut state: &mut State, context: &mu
                 state.active_screen = Screen::Main;
             }
             KeyCode::Enter => {
-                state.profiles[state.active_profile_idx].umu_protonpath = Some(
-                    context.proton_runners[state.active_proton_idx]
-                        .to_str()
-                        .unwrap_or_default()
-                        .to_string(),
-                );
+                if state.active_proton_idx == context.proton_runners.len() {
+                    state.profiles[state.active_profile_idx].umu_protonpath = None;
+                } else {
+                    state.profiles[state.active_profile_idx].umu_protonpath = Some(
+                        context.proton_runners[state.active_proton_idx]
+                            .to_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                    );
+                }
                 state.active_screen = Screen::Main;
             }
             KeyCode::Up | KeyCode::Char('k') => handle_proton_picker_nav(&mut state, context, -1),
@@ -779,7 +784,7 @@ fn handle_proton_picker_nav(state: &mut State, context: &Context, offset: i32) {
     state.active_proton_idx = wrap_index_offset(
         state.active_proton_idx,
         offset,
-        context.proton_runners.len(),
+        context.proton_runners.len() + 1,
     );
 }
 
