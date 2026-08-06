@@ -1,9 +1,7 @@
 use arboard::Clipboard;
 use chrono::prelude::*;
-use crossterm::{
-    event::{Event, KeyCode, KeyEventKind, KeyModifiers},
-    terminal,
-};
+use cli_log::warn;
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use crustywad::Wad;
 use ratatui::{
     DefaultTerminal, Frame,
@@ -20,12 +18,14 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
     fmt::Debug,
+    fs::rename,
     ops::Add,
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
+
+const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 enum WrapperMode {
@@ -49,6 +49,7 @@ struct Profile {
     iwad: Option<String>,
     files: Vec<String>,
     created_at: DateTime<Local>,
+    last_played: Option<DateTime<Local>>,
     total_playtime: Duration,
     last_session_playtime: Duration,
     mangohud_mode: Option<WrapperMode>,
@@ -136,7 +137,19 @@ fn main() -> color_eyre::Result<()> {
 }
 
 fn app(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
-    let mut state: State = confy::load("avtui", None).unwrap_or_default();
+    let mut state: State = match confy::load("avtui", None) {
+        Ok(state) => state,
+        Err(_) => {
+            warn!("Failed to load config, backing up last config before initializing new");
+            if let Ok(path) = confy::get_configuration_file_path("avtui", None) {
+                let backup_file_name = format!("backup_{}.toml", Local::now().timestamp());
+                rename(&path, &path.with_file_name(backup_file_name)).unwrap_or_else(|e| {
+                    warn!("Failed to backup last config: {}", e);
+                });
+            }
+            Default::default()
+        }
+    };
     state.should_exit = false;
     state.active_file_idx = 0;
     state.active_proton_idx = 0;
@@ -198,7 +211,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         Length(5),
         Length(u16::max(active_profile_files.len() as u16 + 4, 5)),
         Length(7),
-        Fill(1),
+        Length(9),
         Fill(1),
         Fill(1),
     ]);
@@ -249,7 +262,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     let sourceport_path = active_profile
         .and_then(|p| p.sourceport.clone())
         .unwrap_or(String::new())
-        .yellow();
+        .green();
     frame.render_widget(sourceport_block, sourceport_area);
     frame.render_widget(Text::from(sourceport_path), sourceport_inner_area);
 
@@ -260,7 +273,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     let iwad_path = active_profile
         .and_then(|p| p.iwad.clone())
         .unwrap_or(String::new())
-        .yellow();
+        .green();
     frame.render_widget(iwad_block, iwad_area);
     frame.render_widget(Text::from(iwad_path), iwad_inner_area);
 
@@ -268,7 +281,16 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         .padding(Padding::uniform(1))
         .title(Line::from(vec![" F: ".blue().bold(), "Files ".bold()]));
     let files_inner_area = files_block.inner(files_area);
-    let files_list = List::new(active_profile_files.into_iter().map(|f| f.yellow()));
+    let files_list = List::new(active_profile_files.into_iter().map(|f| {
+        if active_profile
+            .and_then(|p| p.primary_file.as_ref())
+            .map_or(false, |pf| pf == &f)
+        {
+            f.green()
+        } else {
+            f.yellow()
+        }
+    }));
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
     frame.render_widget(files_block, files_area);
     frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);
@@ -316,25 +338,41 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     frame.render_widget(&stats_block, stats_area);
     frame.render_widget(
         List::new(vec![
-            Line::from(format!(
-                "Last session: {}",
-                active_profile.map_or_else(
-                    || "-".to_string(),
-                    |p| format_playtime(p.last_session_playtime)
-                )
-            )),
-            Line::from(format!(
-                "Total playtime: {}",
+            Line::from(vec![
+                "Last session:   ".into(),
+                active_profile
+                    .map_or_else(
+                        || "-".to_string(),
+                        |p| format_playtime(p.last_session_playtime),
+                    )
+                    .yellow(),
+            ]),
+            Line::from(vec![
+                "Total playtime: ".into(),
                 active_profile
                     .map_or_else(|| "-".to_string(), |p| format_playtime(p.total_playtime))
-            )),
-            Line::from(format!(
-                "Total playtime: {}",
-                active_profile.map_or_else(
-                    || "-".to_string(),
-                    |p| p.created_at.format("%d %b %Y, %H:%M").to_string()
-                )
-            )),
+                    .green(),
+            ]),
+            Line::from(vec![]),
+            Line::from(vec![
+                "Last played: ".into(),
+                active_profile
+                    .and_then(|p| p.last_played)
+                    .map_or_else(
+                        || "Never".to_string(),
+                        |lp| lp.format(STATS_DATE_FORMAT).to_string(),
+                    )
+                    .yellow(),
+            ]),
+            Line::from(vec![
+                "Created:     ".into(),
+                active_profile
+                    .map_or_else(
+                        || "-".to_string(),
+                        |p| p.created_at.format(STATS_DATE_FORMAT).to_string(),
+                    )
+                    .green(),
+            ]),
         ]),
         stats_block.inner(stats_area),
     );
@@ -448,7 +486,7 @@ fn handle_event(event: &Event, mut state: &mut State, context: &mut Context) {
                             state.active_screen = Screen::Main;
                         }
                     }
-                    KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
                         jump_to_letter(&mut context.file_explorer, c);
                     }
                     KeyCode::Tab => {
@@ -505,6 +543,7 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                         if let Some(profile) = active_profile {
                             if let Some(cmd) = &mut context.commandline {
                                 let now = Instant::now();
+                                profile.last_played = Some(Local::now());
                                 cmd.spawn().unwrap().wait().unwrap();
                                 profile.last_session_playtime = now.elapsed();
                                 profile.total_playtime =
@@ -642,7 +681,7 @@ fn handle_file_manager_event(event: &Event, mut state: &mut State, context: &mut
                         state.active_file_manager_screen = FileManagerScreen::Main;
                     }
                 }
-                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
                     jump_to_letter(&mut context.file_explorer, c);
                 }
                 KeyCode::Tab => {
@@ -664,7 +703,7 @@ fn handle_file_manager_event(event: &Event, mut state: &mut State, context: &mut
                 KeyCode::Tab => {
                     jump_to_next_file(&mut context.file_explorer);
                 }
-                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
                     jump_to_letter(&mut context.file_explorer, c);
                 }
                 _ => context.file_explorer.handle(event).unwrap(),
