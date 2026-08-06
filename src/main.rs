@@ -113,6 +113,8 @@ struct State {
     should_confirm_deletion: bool,
     #[serde(skip)]
     needs_screen_refresh: bool,
+    #[serde(skip)]
+    just_copied_commandline: bool,
     profiles: Vec<Profile>,
     recent_sourceports: Vec<String>,
     recent_iwads: Vec<String>,
@@ -168,6 +170,7 @@ fn app(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
     loop {
         context.commandline = build_cmd(&state);
         terminal.draw(|frame| render(&state, &mut context, frame))?;
+        state.just_copied_commandline = false;
         handle_event(&crossterm::event::read()?, &mut state, &mut context);
         confy::store("avtui", None, &state).unwrap();
         if state.needs_screen_refresh {
@@ -400,13 +403,21 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
             .commandline
             .as_ref()
             .map(|c| format!("{:?}", c))
-            .unwrap_or_default(),
+            .unwrap_or_default()
+            .dark_gray(),
     )
     .block(
         Block::bordered()
             .padding(Padding::uniform(1))
             .title(Line::from(vec![" Commandline ".bold()]))
-            .title_bottom(Line::from(vec![" C: ".blue().bold(), "Copy ".into()]).right_aligned()),
+            .title_bottom(
+                Line::from(if state.just_copied_commandline {
+                    vec![" Copied! ".green().bold()]
+                } else {
+                    vec![" C: ".blue().bold(), "Copy ".into()]
+                })
+                .right_aligned(),
+            ),
     )
     .wrap(Wrap { trim: true });
     frame.render_widget(commandline_paragraph, commandline_area);
@@ -609,6 +620,7 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                     }
                     KeyCode::Char('c') if profiles_count > 0 => {
                         if let Some(cmd) = context.commandline.as_ref() {
+                            state.just_copied_commandline = true;
                             context.clipboard.set_text(format!("{:?}", cmd)).unwrap();
                         }
                     }
