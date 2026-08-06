@@ -200,8 +200,46 @@ fn render(state: &State, context: &mut Context, frame: &mut Frame) {
 }
 
 fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
+    let toplevel_layout = Layout::vertical([Fill(1), Length(1)]);
+    let [main_area, hints_area] = toplevel_layout.areas(frame.area());
+
+    frame.render_widget(
+        Line::from(if state.should_confirm_deletion {
+            vec![
+                " Press ".on_black(),
+                "D".blue().bold().on_black(),
+                " again to confirm ".on_black(),
+            ]
+        } else {
+            vec![
+                " Up/Down: ".blue().bold().on_black(),
+                "Navigate ".on_black(),
+                " ".into(),
+                " Shift+Up/Down: ".blue().bold().on_black(),
+                "Move ".on_black(),
+                " ".into(),
+                " A: ".blue().bold().on_black(),
+                "Add ".on_black(),
+                " ".into(),
+                " D: ".blue().bold().on_black(),
+                "Delete ".on_black(),
+                " ".into(),
+                " L: ".blue().bold().on_black(),
+                "Layout ".on_black(),
+                " ".into(),
+                " ?:".blue().bold().on_black(),
+                " About ".on_black(),
+                " ".into(),
+                " Q:".blue().bold().on_black(),
+                " Quit ".on_black(),
+            ]
+        })
+        .centered(),
+        hints_area,
+    );
+
     let main_layout = Layout::horizontal([Fill(1); 2]);
-    let [profiles_area, details_area] = main_layout.areas(frame.area());
+    let [profiles_area, details_area] = main_layout.areas(main_area);
 
     let active_profile = state.profiles.get(state.active_profile_idx);
     let active_profile_files = active_profile.map(|p| p.files.clone()).unwrap_or_default();
@@ -225,28 +263,9 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         extra_area,
     ] = profile_details_layout.areas(details_area);
 
-    let profiles_instructions = if state.should_confirm_deletion {
-        vec![
-            " Press ".into(),
-            "D".blue().bold(),
-            " again to confirm ".into(),
-        ]
-    } else {
-        vec![
-            " Shift+Up/Down:".blue().bold(),
-            " Move ".into(),
-            "A:".blue().bold(),
-            " Add ".into(),
-            "D:".blue().bold(),
-            " Delete ".into(),
-            "Q:".blue().bold(),
-            " Quit ".into(),
-        ]
-    };
     let profiles_block = Block::bordered()
         .padding(Padding::uniform(1))
-        .title(" Profile ".bold())
-        .title_bottom(Line::from(profiles_instructions).centered());
+        .title(" Profile ".bold());
     let profiles_inner_area = profiles_block.inner(profiles_area);
     let profiles_list =
         List::new(state.profiles.iter().map(|p| p.title.clone())).highlight_symbol("> ");
@@ -392,17 +411,8 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     .wrap(Wrap { trim: true });
     frame.render_widget(commandline_paragraph, commandline_area);
 
-    let extra_block = Block::bordered()
-        .title(Line::from(vec![" E: ".blue().bold(), "Extra ".bold()]))
-        .title_bottom(
-            Line::from(vec![
-                " L:".blue().bold(),
-                " Layout".into(),
-                " ?:".blue().bold(),
-                " About ".into(),
-            ])
-            .centered(),
-        );
+    let extra_block =
+        Block::bordered().title(Line::from(vec![" E: ".blue().bold(), "Extra ".bold()]));
     frame.render_widget(extra_block, extra_area);
 }
 
