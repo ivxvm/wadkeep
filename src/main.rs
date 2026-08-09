@@ -167,6 +167,9 @@ fn app(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
             .and_then(|b| b.to_str().map(|s| s.to_string()))
             .unwrap_or_else(|| "/".to_owned()),
     };
+    if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
+        profile.invalidate();
+    }
     loop {
         context.commandline = build_cmd(&state);
         terminal.draw(|frame| render(&state, &mut context, frame))?;
@@ -973,5 +976,5 @@ fn build_cmd(state: &State) -> Option<Command> {
 fn format_playtime(duration: Duration) -> String {
     let minutes = duration.as_secs() / 60;
     let hours = minutes / 60;
-    format!("{}h {}m", hours, minutes)
+    format!("{}h {}m", hours, minutes - hours * 60)
 }
