@@ -209,40 +209,67 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     let toplevel_layout = Layout::vertical([Fill(1), Length(1)]);
     let [main_area, hints_area] = toplevel_layout.areas(frame.area());
 
-    frame.render_widget(
-        Line::from(if state.should_confirm_deletion {
-            vec![
+    if state.should_confirm_deletion {
+        frame.render_widget(
+            Line::from(vec![
                 " Press ".on_black(),
                 "D".blue().bold().on_black(),
                 " again to confirm ".on_black(),
-            ]
-        } else {
-            vec![
-                " Up/Down: ".blue().bold().on_black(),
-                "Navigate ".on_black(),
+            ])
+            .centered(),
+            hints_area,
+        );
+    } else {
+        let mut nav_line = Line::from(vec![
+            " Up/Down, J/K, Tab: ".blue().bold().on_black(),
+            "Navigate ".on_black(),
+        ]);
+        let mut run_line = Line::from(vec![" R: ".blue().bold().on_black(), "Run ".on_black()]);
+        let mut manage_line = Line::from(vec![
+            " A: ".blue().bold().on_black(),
+            "Add ".on_black(),
+            " ".into(),
+            " D: ".blue().bold().on_black(),
+            "Delete ".on_black(),
+        ]);
+        let mut extra_line = Line::from(vec![
+            " /:".blue().bold().on_black(),
+            " About ".on_black(),
+            " ".into(),
+            " Q:".blue().bold().on_black(),
+            " Quit ".on_black(),
+        ]);
+        let total_width =
+            nav_line.width() + run_line.width() + manage_line.width() + extra_line.width();
+        if total_width as u16 >= frame.area().width {
+            nav_line = Line::from(vec![" Up/Down, J/K, Tab ".blue().bold().on_black()]);
+            run_line = Line::from(vec![" R ".blue().bold().on_black()]);
+            manage_line = Line::from(vec![
+                " A ".blue().bold().on_black(),
                 " ".into(),
-                " Shift+Up/Down: ".blue().bold().on_black(),
-                "Move ".on_black(),
+                " D ".blue().bold().on_black(),
+            ]);
+            extra_line = Line::from(vec![
+                " / ".blue().bold().on_black(),
                 " ".into(),
-                " A: ".blue().bold().on_black(),
-                "Add ".on_black(),
-                " ".into(),
-                " D: ".blue().bold().on_black(),
-                "Delete ".on_black(),
-                " ".into(),
-                " L: ".blue().bold().on_black(),
-                "Layout ".on_black(),
-                " ".into(),
-                " ?:".blue().bold().on_black(),
-                " About ".on_black(),
-                " ".into(),
-                " Q:".blue().bold().on_black(),
-                " Quit ".on_black(),
-            ]
-        })
-        .centered(),
-        hints_area,
-    );
+                " Q ".blue().bold().on_black(),
+            ]);
+        }
+        let hints_layout = Layout::horizontal([
+            Length(nav_line.width() as u16),
+            Fill(1),
+            Length(run_line.width() as u16),
+            Fill(1),
+            Length(manage_line.width() as u16),
+            Fill(1),
+            Length(extra_line.width() as u16),
+        ]);
+        let [nav_area, _, run_area, _, manage_area, _, extra_area] = hints_layout.areas(hints_area);
+        frame.render_widget(nav_line, nav_area);
+        frame.render_widget(run_line, run_area);
+        frame.render_widget(manage_line, manage_area);
+        frame.render_widget(extra_line, extra_area);
+    }
 
     let main_layout = Layout::horizontal([Fill(1); 2]);
     let [profiles_area, details_area] = main_layout.areas(main_area);
