@@ -1,0 +1,44 @@
+recent_sourceports = []
+recent_iwads = []
+last_sourceport_path = "/home/ivxvm/Games/Windows-UZDoom-4.14.3/uzdoom.exe"
+last_iwad_path = "/mnt/Expansion/IWADS/DOOM2.WAD"
+last_file_path = "/home/ivxvm/Games/Windows-UZDoom-4.14.3/lights.pk3"
+profile_sorting = "ByRecency"
+
+[[profiles]]
+title = "RAMP2026-SNAPSHOT-2022"
+sourceport = "/home/ivxvm/Games/Windows-UZDoom-4.14.3/uzdoom.exe"
+iwad = "/mnt/Expansion/IWADS/DOOM2.WAD"
+files = [
+    "/home/ivxvm/Games/Windows-UZDoom-4.14.3/brightmaps.pk3",
+    "/home/ivxvm/Games/Windows-UZDoom-4.14.3/lights.pk3",
+    "/home/ivxvm/Downloads/RAMP2026-SNAPSHOT-2022.pk3",
+]
+created_at = "2026-08-06T12:32:46.824765872+03:00"
+last_played = "2026-08-10T14:31:37.598652992+03:00"
+umu_protonpath = "/home/ivxvm/.var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d/GE-Proton10-34"
+
+[profiles.total_playtime]
+secs = 5377
+nanos = 729282943
+
+[profiles.last_session_playtime]
+secs = 32
+nanos = 921252722
+
+[[profiles]]
+title = "New profile"
+sourceport = "/home/ivxvm/Games/Windows-UZDoom-4.14.3/uzdoom.exe"
+iwad = "/mnt/Expansion/IWADS/DOOM2.WAD"
+files = []
+created_at = "2026-08-06T15:54:03.348020986+03:00"
+last_played = "2026-08-10T14:31:05.634422903+03:00"
+umu_protonpath = "/home/ivxvm/.var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d/GE-Proton10-34"
+
+[profiles.total_playtime]
+secs = 16
+nanos = 657922552
+
+[profiles.last_session_playtime]
+secs = 16
+nanos = 657922552

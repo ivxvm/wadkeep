@@ -9,7 +9,7 @@ use ratatui::{
         Constraint::{Fill, Length},
         Layout,
     },
-    style::Stylize,
+    style::{Color, Styled, Stylize},
     text::{Line, Text},
     widgets::{Block, FrameExt, List, ListState, Padding, Paragraph, Wrap},
 };
@@ -17,6 +17,7 @@ use ratatui_explorer::{FileExplorer, FileExplorerBuilder};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
+    cmp::Ordering,
     fmt::Debug,
     fs::rename,
     ops::Add,
@@ -96,8 +97,17 @@ enum FileManagerScreen {
     ModifyFile,
 }
 
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
+enum ProfileSorting {
+    #[default]
+    Recency,
+    Playtime,
+    Manual,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct State {
+    #[serde(skip)]
     active_profile_idx: usize,
     #[serde(skip)]
     active_file_idx: usize,
@@ -116,6 +126,7 @@ struct State {
     #[serde(skip)]
     just_copied_commandline: bool,
     profiles: Vec<Profile>,
+    profile_sorting: ProfileSorting,
     recent_sourceports: Vec<String>,
     recent_iwads: Vec<String>,
     last_sourceport_path: Option<String>,
@@ -293,7 +304,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         wrappers_area,
         stats_area,
         commandline_area,
-        extra_area,
+        options_area,
     ] = profile_details_layout.areas(details_area);
 
     let profiles_block = Block::bordered()
@@ -452,9 +463,24 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     .wrap(Wrap { trim: true });
     frame.render_widget(commandline_paragraph, commandline_area);
 
-    let extra_block =
-        Block::bordered().title(Line::from(vec![" E: ".blue().bold(), "Extra ".bold()]));
-    frame.render_widget(extra_block, extra_area);
+    let options_block = Block::bordered()
+        .padding(Padding::uniform(1))
+        .title(Line::from(vec![" Options ".bold()]));
+    frame.render_widget(&options_block, options_area);
+    frame.render_widget(
+        List::new(vec![Line::from(vec![
+            "Alt+S: ".blue().bold(),
+            "Profile sorting: ".into(),
+            format!("{:?}", state.profile_sorting).set_style(
+                if state.profile_sorting == ProfileSorting::Manual {
+                    Color::Yellow
+                } else {
+                    Color::Green
+                },
+            ),
+        ])]),
+        options_block.inner(options_area),
+    );
 }
 
 fn render_file_manager_screen(state: &State, frame: &mut Frame) {
@@ -578,14 +604,18 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                         handle_profile_nav(&mut state, 1);
                     }
                     KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
-                        if k.modifiers.contains(KeyModifiers::SHIFT) {
+                        if k.modifiers.contains(KeyModifiers::SHIFT)
+                            && state.profile_sorting == ProfileSorting::Manual
+                        {
                             handle_profile_swap(&mut state, -1);
                         } else {
                             handle_profile_nav(&mut state, -1);
                         }
                     }
                     KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
-                        if k.modifiers.contains(KeyModifiers::SHIFT) {
+                        if k.modifiers.contains(KeyModifiers::SHIFT)
+                            && state.profile_sorting == ProfileSorting::Manual
+                        {
                             handle_profile_swap(&mut state, 1);
                         } else {
                             handle_profile_nav(&mut state, 1);
@@ -600,6 +630,7 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                                 profile.last_session_playtime = now.elapsed();
                                 profile.total_playtime =
                                     profile.total_playtime.add(profile.last_session_playtime);
+                                sort_profiles(state);
                                 state.needs_screen_refresh = true;
                             }
                         }
@@ -612,14 +643,19 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                         state.should_confirm_deletion = true;
                     }
                     KeyCode::Char('s') if profiles_count > 0 => {
-                        cd_to_path_or_home(
-                            active_profile
-                                .and_then(|p| p.sourceport.as_ref())
-                                .or(state.last_sourceport_path.as_ref())
-                                .cloned(),
-                            context,
-                        );
-                        state.active_screen = Screen::SourceportPicker;
+                        if k.modifiers.contains(KeyModifiers::ALT) {
+                            state.profile_sorting = toggle_profile_sorting(state.profile_sorting);
+                            sort_profiles(state);
+                        } else {
+                            cd_to_path_or_home(
+                                active_profile
+                                    .and_then(|p| p.sourceport.as_ref())
+                                    .or(state.last_sourceport_path.as_ref())
+                                    .cloned(),
+                                context,
+                            );
+                            state.active_screen = Screen::SourceportPicker;
+                        }
                     }
                     KeyCode::Char('i') if profiles_count > 0 => {
                         cd_to_path_or_home(
@@ -931,6 +967,14 @@ fn toggle_wrapper_mode(mode: Option<WrapperMode>) -> Option<WrapperMode> {
     }
 }
 
+fn toggle_profile_sorting(mode: ProfileSorting) -> ProfileSorting {
+    match mode {
+        ProfileSorting::Recency => ProfileSorting::Playtime,
+        ProfileSorting::Playtime => ProfileSorting::Manual,
+        ProfileSorting::Manual => ProfileSorting::Recency,
+    }
+}
+
 fn find_installed_proton_runners() -> Vec<PathBuf> {
     let home = std::env::var("HOME").unwrap_or_default();
     if home.is_empty() {
@@ -1004,4 +1048,20 @@ fn format_playtime(duration: Duration) -> String {
     let minutes = duration.as_secs() / 60;
     let hours = minutes / 60;
     format!("{}h {}m", hours, minutes - hours * 60)
+}
+
+fn sort_profiles(state: &mut State) {
+    match state.profile_sorting {
+        ProfileSorting::Recency => {
+            state
+                .profiles
+                .sort_by_key(|p| std::cmp::Reverse(p.last_played));
+        }
+        ProfileSorting::Playtime => {
+            state
+                .profiles
+                .sort_by_key(|p| std::cmp::Reverse(p.total_playtime));
+        }
+        ProfileSorting::Manual => {}
+    }
 }
