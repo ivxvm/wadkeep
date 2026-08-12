@@ -17,7 +17,6 @@ use ratatui_explorer::{FileExplorer, FileExplorerBuilder};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
-    cmp::Ordering,
     fmt::Debug,
     fs::rename,
     ops::Add,
@@ -122,8 +121,6 @@ struct State {
     #[serde(skip)]
     should_confirm_deletion: bool,
     #[serde(skip)]
-    needs_screen_refresh: bool,
-    #[serde(skip)]
     just_copied_commandline: bool,
     profiles: Vec<Profile>,
     profile_sorting: ProfileSorting,
@@ -185,12 +182,13 @@ fn app(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
         context.commandline = build_cmd(&state);
         terminal.draw(|frame| render(&state, &mut context, frame))?;
         state.just_copied_commandline = false;
-        handle_event(&crossterm::event::read()?, &mut state, &mut context);
+        handle_event(
+            &crossterm::event::read()?,
+            &mut state,
+            &mut context,
+            terminal,
+        );
         confy::store("avtui", None, &state).unwrap();
-        if state.needs_screen_refresh {
-            terminal.clear().unwrap();
-            state.needs_screen_refresh = false;
-        }
         if state.should_exit {
             break Ok(());
         }
@@ -533,9 +531,14 @@ fn render_proton_picker_screen(state: &State, context: &Context, frame: &mut Fra
     frame.render_stateful_widget(protons_list, protons_inner_area, &mut protons_list_state);
 }
 
-fn handle_event(event: &Event, mut state: &mut State, context: &mut Context) {
+fn handle_event(
+    event: &Event,
+    mut state: &mut State,
+    context: &mut Context,
+    terminal: &mut DefaultTerminal,
+) {
     match state.active_screen {
-        Screen::Main => handle_main_screen_event(&event, &mut state, context),
+        Screen::Main => handle_main_screen_event(&event, &mut state, context, terminal),
         Screen::FileManager => handle_file_manager_event(&event, &mut state, context),
         Screen::ProtonPicker => handle_proton_picker_event(&event, &mut state, context),
         Screen::SourceportPicker | Screen::IwadPicker => {
@@ -579,7 +582,12 @@ fn handle_event(event: &Event, mut state: &mut State, context: &mut Context) {
     }
 }
 
-fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut Context) {
+fn handle_main_screen_event(
+    event: &Event,
+    mut state: &mut State,
+    context: &mut Context,
+    terminal: &mut DefaultTerminal,
+) {
     match event {
         Event::Key(k) if k.kind == KeyEventKind::Press => {
             if state.should_confirm_deletion {
@@ -626,12 +634,13 @@ fn handle_main_screen_event(event: &Event, mut state: &mut State, context: &mut 
                             if let Some(cmd) = &mut context.commandline {
                                 let now = Instant::now();
                                 profile.last_played = Some(Local::now());
+                                terminal.clear().unwrap();
                                 cmd.spawn().unwrap().wait().unwrap();
                                 profile.last_session_playtime = now.elapsed();
                                 profile.total_playtime =
                                     profile.total_playtime.add(profile.last_session_playtime);
                                 sort_profiles(state);
-                                state.needs_screen_refresh = true;
+                                terminal.clear().unwrap();
                             }
                         }
                     }
@@ -1051,6 +1060,10 @@ fn format_playtime(duration: Duration) -> String {
 }
 
 fn sort_profiles(state: &mut State) {
+    let active_profile_created_at = state
+        .profiles
+        .get(state.active_profile_idx)
+        .map(|p| p.created_at);
     match state.profile_sorting {
         ProfileSorting::Recency => {
             state
@@ -1063,5 +1076,13 @@ fn sort_profiles(state: &mut State) {
                 .sort_by_key(|p| std::cmp::Reverse(p.total_playtime));
         }
         ProfileSorting::Manual => {}
+    }
+    if let Some(created_at) = active_profile_created_at {
+        state.active_profile_idx = state
+            .profiles
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.created_at == created_at)
+            .map_or(0, |(idx, _)| idx);
     }
 }
