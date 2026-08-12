@@ -142,11 +142,12 @@ struct Context {
 fn main() -> color_eyre::Result<()> {
     cli_log::init_cli_log!();
     color_eyre::install()?;
-    ratatui::run(app)?;
+    app()?;
     Ok(())
 }
 
-fn app(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
+fn app() -> std::io::Result<()> {
+    let mut terminal = ratatui::init();
     let mut state: State = match confy::load("avtui", None) {
         Ok(state) => state,
         Err(_) => {
@@ -186,10 +187,11 @@ fn app(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
             &crossterm::event::read()?,
             &mut state,
             &mut context,
-            terminal,
+            &mut terminal,
         );
         confy::store("avtui", None, &state).unwrap();
         if state.should_exit {
+            ratatui::restore();
             break Ok(());
         }
     }
@@ -634,13 +636,13 @@ fn handle_main_screen_event(
                             if let Some(cmd) = &mut context.commandline {
                                 let now = Instant::now();
                                 profile.last_played = Some(Local::now());
-                                terminal.clear().unwrap();
+                                ratatui::restore();
                                 cmd.spawn().unwrap().wait().unwrap();
                                 profile.last_session_playtime = now.elapsed();
                                 profile.total_playtime =
                                     profile.total_playtime.add(profile.last_session_playtime);
                                 sort_profiles(state);
-                                terminal.clear().unwrap();
+                                *terminal = ratatui::init();
                             }
                         }
                     }
