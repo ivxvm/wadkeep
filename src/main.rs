@@ -1038,6 +1038,13 @@ fn build_cmd(state: &State) -> Option<Command> {
     argv.push("-file");
     argv.extend(active_profile.files.iter().map(String::as_str));
     let mut cmd = Command::new(argv[0]);
+    cmd.current_dir(
+        active_profile
+            .sourceport
+            .as_ref()
+            .and_then(|f| Path::new(f).parent().and_then(|p| p.to_str()))
+            .unwrap_or("."),
+    );
     cmd.args(&argv[1..]);
     if let Some(protonpath) = &active_profile.umu_protonpath {
         cmd.env("PROTONPATH", protonpath);
