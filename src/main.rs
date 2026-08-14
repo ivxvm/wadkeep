@@ -9,7 +9,7 @@ use ratatui::{
         Constraint::{Fill, Length},
         Layout,
     },
-    style::{Color, Styled, Stylize},
+    style::{Color, Style, Styled, Stylize},
     text::{Line, Text},
     widgets::{Block, FrameExt, List, ListState, Padding, Paragraph, Wrap},
 };
@@ -78,6 +78,27 @@ impl Profile {
     }
 }
 
+struct Theme {
+    block_border: Style,
+    block_header: Style,
+    hotkey: Style,
+    hint_bg: Style,
+    profile_primary: Style,
+    profile_secondary: Style,
+    sourceport: Style,
+    iwad: Style,
+    file_primary: Style,
+    file_secondary: Style,
+    wrapper_on: Style,
+    wrapper_off: Style,
+    proton_version: Style,
+    option_primary: Style,
+    option_secondary: Style,
+    stat_primary: Style,
+    stat_secondary: Style,
+    commandline_preview: Style,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 enum Screen {
     #[default]
@@ -137,6 +158,7 @@ struct Context {
     commandline: Option<Command>,
     proton_runners: Vec<PathBuf>,
     home_path: String,
+    theme: Theme,
 }
 
 fn main() -> color_eyre::Result<()> {
@@ -175,6 +197,26 @@ fn app() -> std::io::Result<()> {
         home_path: std::env::home_dir()
             .and_then(|b| b.to_str().map(|s| s.to_string()))
             .unwrap_or_else(|| "/".to_owned()),
+        theme: Theme {
+            block_border: Color::White.into(),
+            block_header: Color::White.into(),
+            hotkey: Color::Blue.into(),
+            hint_bg: Color::White.into(),
+            profile_primary: Color::Green.into(),
+            profile_secondary: Color::White.into(),
+            sourceport: Color::Magenta.into(),
+            iwad: Color::Green.into(),
+            file_primary: Color::Green.into(),
+            file_secondary: Color::Cyan.into(),
+            wrapper_on: Color::Green.into(),
+            wrapper_off: Color::Red.into(),
+            proton_version: Color::Magenta.into(),
+            stat_primary: Color::Green.into(),
+            stat_secondary: Color::Yellow.into(),
+            commandline_preview: Color::DarkGray.into(),
+            option_primary: Color::Green.into(),
+            option_secondary: Color::Cyan.into(),
+        },
     };
     if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
         profile.invalidate();
@@ -308,50 +350,65 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     ] = profile_details_layout.areas(details_area);
 
     let profiles_block = Block::bordered()
+        .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(" Profile ".bold());
+        .title(" Profile ".bold().style(context.theme.block_header));
     let profiles_inner_area = profiles_block.inner(profiles_area);
-    let profiles_list =
-        List::new(state.profiles.iter().map(|p| p.title.clone())).highlight_symbol("> ");
+    let profiles_list = List::new(state.profiles.iter().map(|p| p.title.clone()))
+        .style(context.theme.profile_secondary)
+        .highlight_style(context.theme.profile_primary)
+        .highlight_symbol("> ");
     let mut profiles_list_state =
         ListState::default().with_selected(Some(state.active_profile_idx));
     frame.render_widget(profiles_block, profiles_area);
     frame.render_stateful_widget(profiles_list, profiles_inner_area, &mut profiles_list_state);
 
     let sourceport_block = Block::bordered()
+        .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(Line::from(vec![" S: ".blue().bold(), "Sourceport ".bold()]));
+        .title(Line::from(vec![
+            " S: ".bold().style(context.theme.hotkey),
+            "Sourceport ".bold().style(context.theme.block_header),
+        ]));
     let sourceport_inner_area = sourceport_block.inner(sourceport_area);
     let sourceport_path = active_profile
         .and_then(|p| p.sourceport.clone())
         .unwrap_or(String::new())
-        .green();
+        .set_style(context.theme.sourceport);
     frame.render_widget(sourceport_block, sourceport_area);
     frame.render_widget(Text::from(sourceport_path), sourceport_inner_area);
 
     let iwad_block = Block::bordered()
+        .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(Line::from(vec![" I: ".blue().bold(), "IWAD ".bold()]));
+        .title(Line::from(vec![
+            " I: ".bold().style(context.theme.hotkey),
+            "IWAD ".bold().style(context.theme.block_header),
+        ]));
     let iwad_inner_area = iwad_block.inner(iwad_area);
     let iwad_path = active_profile
         .and_then(|p| p.iwad.clone())
         .unwrap_or(String::new())
-        .green();
+        .set_style(context.theme.iwad);
     frame.render_widget(iwad_block, iwad_area);
     frame.render_widget(Text::from(iwad_path), iwad_inner_area);
 
     let files_block = Block::bordered()
+        .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(Line::from(vec![" F: ".blue().bold(), "Files ".bold()]));
+        .title(Line::from(vec![
+            " F: ".bold().style(context.theme.hotkey),
+            "Files ".bold().style(context.theme.block_header),
+        ]));
     let files_inner_area = files_block.inner(files_area);
     let files_list = List::new(active_profile_files.into_iter().map(|f| {
         if active_profile
             .and_then(|p| p.primary_file.as_ref())
             .map_or(false, |pf| pf == &f)
         {
-            f.green()
+            f.set_style(context.theme.file_primary)
         } else {
-            f.yellow()
+            f.set_style(context.theme.file_secondary)
         }
     }));
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
@@ -359,27 +416,36 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);
 
     let wrappers_block = Block::bordered()
+        .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(Line::from(vec![" Wrappers ".bold()]));
+        .title(Line::from(vec![
+            " Wrappers ".bold().style(context.theme.block_header),
+        ]));
     frame.render_widget(&wrappers_block, wrappers_area);
     frame.render_widget(
         List::new(vec![
             Line::from(vec![
-                "M: ".blue().bold(),
+                "M: ".bold().style(context.theme.hotkey),
                 "Mangohud:  ".into(),
                 active_profile
-                    .and_then(|p| p.mangohud_mode.map(|m| m.to_string().green()))
-                    .unwrap_or("No".red()),
+                    .and_then(|p| {
+                        p.mangohud_mode
+                            .map(|m| m.to_string().set_style(context.theme.wrapper_on))
+                    })
+                    .unwrap_or("No".set_style(context.theme.wrapper_off)),
             ]),
             Line::from(vec![
-                "P: ".blue().bold(),
+                "P: ".bold().style(context.theme.hotkey),
                 "Prime-Run: ".into(),
                 active_profile
-                    .and_then(|p| p.primerun_mode.map(|m| m.to_string().green()))
-                    .unwrap_or("No".red()),
+                    .and_then(|p| {
+                        p.primerun_mode
+                            .map(|m| m.to_string().set_style(context.theme.wrapper_on))
+                    })
+                    .unwrap_or("No".set_style(context.theme.wrapper_off)),
             ]),
             Line::from(vec![
-                "U: ".blue().bold(),
+                "U: ".bold().style(context.theme.hotkey),
                 "Umu-Run:   ".into(),
                 active_profile
                     .and_then(|p| p.umu_protonpath.as_ref())
@@ -389,15 +455,18 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
                             .and_then(|s| s.to_str())
                             .map(|s| s.to_string())
                     })
-                    .map_or("No".red(), |p| p.green()),
+                    .map_or("No".set_style(context.theme.wrapper_off), |p| {
+                        p.set_style(context.theme.proton_version)
+                    }),
             ]),
         ]),
         wrappers_block.inner(wrappers_area),
     );
 
     let stats_block = Block::bordered()
+        .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(" Stats ".bold());
+        .title(" Stats ".bold().style(context.theme.block_header));
     frame.render_widget(&stats_block, stats_area);
     frame.render_widget(
         List::new(vec![
@@ -408,13 +477,13 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
                         || "-".to_string(),
                         |p| format_playtime(p.last_session_playtime),
                     )
-                    .yellow(),
+                    .set_style(context.theme.stat_secondary),
             ]),
             Line::from(vec![
                 "Total playtime: ".into(),
                 active_profile
                     .map_or_else(|| "-".to_string(), |p| format_playtime(p.total_playtime))
-                    .green(),
+                    .set_style(context.theme.stat_primary),
             ]),
             Line::from(vec![]),
             Line::from(vec![
@@ -425,7 +494,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
                         || "Never".to_string(),
                         |lp| lp.format(STATS_DATE_FORMAT).to_string(),
                     )
-                    .yellow(),
+                    .set_style(context.theme.stat_secondary),
             ]),
             Line::from(vec![
                 "Created:     ".into(),
@@ -434,7 +503,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
                         || "-".to_string(),
                         |p| p.created_at.format(STATS_DATE_FORMAT).to_string(),
                     )
-                    .green(),
+                    .set_style(context.theme.stat_primary),
             ]),
         ]),
         stats_block.inner(stats_area),
@@ -445,17 +514,20 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
             .as_ref()
             .map(|c| format!("{:?}", c))
             .unwrap_or_default()
-            .dark_gray(),
+            .set_style(context.theme.commandline_preview),
     )
     .block(
         Block::bordered()
+            .border_style(context.theme.block_border)
             .padding(Padding::uniform(1))
-            .title(Line::from(vec![" Commandline ".bold()]))
+            .title(Line::from(vec![
+                " Commandline ".bold().style(context.theme.block_header),
+            ]))
             .title_bottom(
                 Line::from(if state.just_copied_commandline {
-                    vec![" Copied! ".green().bold()]
+                    vec![" Copied! ".bold().style(context.theme.option_primary)]
                 } else {
-                    vec![" C: ".blue().bold(), "Copy ".into()]
+                    vec![" C: ".bold().style(context.theme.hotkey), "Copy ".into()]
                 })
                 .right_aligned(),
             ),
@@ -464,8 +536,11 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     frame.render_widget(commandline_paragraph, commandline_area);
 
     let options_block = Block::bordered()
+        .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(Line::from(vec![" Options ".bold()]));
+        .title(Line::from(vec![
+            " Options ".bold().style(context.theme.block_header),
+        ]));
     frame.render_widget(&options_block, options_area);
     frame.render_widget(
         List::new(vec![Line::from(vec![
@@ -473,9 +548,9 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
             "Profile sorting: ".into(),
             format!("{:?}", state.profile_sorting).set_style(
                 if state.profile_sorting == ProfileSorting::Manual {
-                    Color::Yellow
+                    context.theme.option_secondary
                 } else {
-                    Color::Green
+                    context.theme.option_primary
                 },
             ),
         ])]),
