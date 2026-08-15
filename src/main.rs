@@ -81,8 +81,8 @@ impl Profile {
 struct Theme {
     block_border: Style,
     block_header: Style,
-    hotkey: Style,
-    hint_bg: Style,
+    hint_bg: Color,
+    hotkey_fg: Color,
     profile_primary: Style,
     profile_secondary: Style,
     sourceport: Style,
@@ -125,6 +125,15 @@ enum ProfileSorting {
     Manual,
 }
 
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
+enum ThemeType {
+    #[default]
+    Native,
+    Alternative,
+    BlackAndWhite,
+    Custom,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct State {
     #[serde(skip)]
@@ -145,6 +154,7 @@ struct State {
     just_copied_commandline: bool,
     profiles: Vec<Profile>,
     profile_sorting: ProfileSorting,
+    active_theme_type: ThemeType,
     recent_sourceports: Vec<String>,
     recent_iwads: Vec<String>,
     last_sourceport_path: Option<String>,
@@ -187,9 +197,12 @@ fn app() -> std::io::Result<()> {
     state.active_file_idx = 0;
     state.active_proton_idx = 0;
     state.active_screen = Screen::Main;
+    let theme = get_theme(state.active_theme_type);
     let mut context = Context {
         file_explorer: FileExplorerBuilder::build_with_theme(
-            ratatui_explorer::Theme::default().add_default_title(),
+            ratatui_explorer::Theme::default()
+                .add_default_title()
+                .with_highlight_item_style(theme.profile_primary),
         )?,
         clipboard: Clipboard::new().unwrap(),
         commandline: None,
@@ -197,32 +210,14 @@ fn app() -> std::io::Result<()> {
         home_path: std::env::home_dir()
             .and_then(|b| b.to_str().map(|s| s.to_string()))
             .unwrap_or_else(|| "/".to_owned()),
-        theme: Theme {
-            block_border: Color::White.into(),
-            block_header: Color::White.into(),
-            hotkey: Color::Blue.into(),
-            hint_bg: Color::White.into(),
-            profile_primary: Color::Green.into(),
-            profile_secondary: Color::White.into(),
-            sourceport: Color::Magenta.into(),
-            iwad: Color::Green.into(),
-            file_primary: Color::Green.into(),
-            file_secondary: Color::Cyan.into(),
-            wrapper_on: Color::Green.into(),
-            wrapper_off: Color::Red.into(),
-            proton_version: Color::Magenta.into(),
-            stat_primary: Color::Green.into(),
-            stat_secondary: Color::Yellow.into(),
-            commandline_preview: Color::DarkGray.into(),
-            option_primary: Color::Green.into(),
-            option_secondary: Color::Cyan.into(),
-        },
+        theme,
     };
     if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
         profile.invalidate();
     }
     loop {
         context.commandline = build_cmd(&state);
+        context.theme = get_theme(state.active_theme_type);
         terminal.draw(|frame| render(&state, &mut context, frame))?;
         state.just_copied_commandline = false;
         handle_event(
@@ -254,7 +249,6 @@ fn render(state: &State, context: &mut Context, frame: &mut Frame) {
         Screen::ProtonPicker => {
             render_proton_picker_screen(state, context, frame);
         }
-        _ => {}
     }
 }
 
@@ -265,47 +259,92 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     if state.should_confirm_deletion {
         frame.render_widget(
             Line::from(vec![
-                " Press ".on_black(),
-                "D".blue().bold().on_black(),
-                " again to confirm ".on_black(),
+                " Press ".bg(context.theme.hint_bg),
+                "D".bold()
+                    .bg(context.theme.hint_bg)
+                    .fg(context.theme.hotkey_fg),
+                " again to confirm ".bg(context.theme.hint_bg),
             ])
             .centered(),
             hints_area,
         );
     } else {
         let mut nav_line = Line::from(vec![
-            " Up/Down, J/K, Tab: ".blue().bold().on_black(),
-            "Navigate ".on_black(),
+            " Up/Down, J/K, Tab: "
+                .bold()
+                .bg(context.theme.hint_bg)
+                .fg(context.theme.hotkey_fg),
+            "Navigate ".bg(context.theme.hint_bg),
         ]);
-        let mut run_line = Line::from(vec![" R: ".blue().bold().on_black(), "Run ".on_black()]);
+        let mut run_line = Line::from(vec![
+            " R: "
+                .bold()
+                .bg(context.theme.hint_bg)
+                .fg(context.theme.hotkey_fg),
+            "Run ".bg(context.theme.hint_bg),
+        ]);
         let mut manage_line = Line::from(vec![
-            " A: ".blue().bold().on_black(),
-            "Add ".on_black(),
+            " A: "
+                .bold()
+                .bg(context.theme.hint_bg)
+                .fg(context.theme.hotkey_fg),
+            "Add ".bg(context.theme.hint_bg),
             " ".into(),
-            " D: ".blue().bold().on_black(),
-            "Delete ".on_black(),
+            " D: "
+                .bold()
+                .bg(context.theme.hint_bg)
+                .fg(context.theme.hotkey_fg),
+            "Delete ".bg(context.theme.hint_bg),
         ]);
         let mut extra_line = Line::from(vec![
-            " /:".blue().bold().on_black(),
-            " About ".on_black(),
+            " /:"
+                .bold()
+                .bg(context.theme.hint_bg)
+                .fg(context.theme.hotkey_fg),
+            " About ".bg(context.theme.hint_bg),
             " ".into(),
-            " Q:".blue().bold().on_black(),
-            " Quit ".on_black(),
+            " Q:"
+                .bold()
+                .bg(context.theme.hint_bg)
+                .fg(context.theme.hotkey_fg),
+            " Quit ".bg(context.theme.hint_bg),
         ]);
         let total_width =
             nav_line.width() + run_line.width() + manage_line.width() + extra_line.width();
         if total_width as u16 >= frame.area().width {
-            nav_line = Line::from(vec![" Up/Down, J/K, Tab ".blue().bold().on_black()]);
-            run_line = Line::from(vec![" R ".blue().bold().on_black()]);
+            nav_line = Line::from(vec![
+                " Up/Down, J/K, Tab "
+                    .bold()
+                    .bg(context.theme.hint_bg)
+                    .fg(context.theme.hotkey_fg),
+            ]);
+            run_line = Line::from(vec![
+                " R "
+                    .bold()
+                    .bg(context.theme.hint_bg)
+                    .fg(context.theme.hotkey_fg),
+            ]);
             manage_line = Line::from(vec![
-                " A ".blue().bold().on_black(),
+                " A "
+                    .bold()
+                    .bg(context.theme.hint_bg)
+                    .fg(context.theme.hotkey_fg),
                 " ".into(),
-                " D ".blue().bold().on_black(),
+                " D "
+                    .bold()
+                    .bg(context.theme.hint_bg)
+                    .fg(context.theme.hotkey_fg),
             ]);
             extra_line = Line::from(vec![
-                " / ".blue().bold().on_black(),
+                " / "
+                    .bold()
+                    .bg(context.theme.hint_bg)
+                    .fg(context.theme.hotkey_fg),
                 " ".into(),
-                " Q ".blue().bold().on_black(),
+                " Q "
+                    .bold()
+                    .bg(context.theme.hint_bg)
+                    .fg(context.theme.hotkey_fg),
             ]);
         }
         let hints_layout = Layout::horizontal([
@@ -352,7 +391,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     let profiles_block = Block::bordered()
         .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(" Profile ".bold().style(context.theme.block_header));
+        .title(" Profile ".set_style(context.theme.block_header));
     let profiles_inner_area = profiles_block.inner(profiles_area);
     let profiles_list = List::new(state.profiles.iter().map(|p| p.title.clone()))
         .style(context.theme.profile_secondary)
@@ -367,8 +406,11 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " S: ".bold().style(context.theme.hotkey),
-            "Sourceport ".bold().style(context.theme.block_header),
+            " S: "
+                .set_style(context.theme.block_header)
+                .fg(context.theme.hotkey_fg)
+                .bold(),
+            "Sourceport ".set_style(context.theme.block_header),
         ]));
     let sourceport_inner_area = sourceport_block.inner(sourceport_area);
     let sourceport_path = active_profile
@@ -382,8 +424,11 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " I: ".bold().style(context.theme.hotkey),
-            "IWAD ".bold().style(context.theme.block_header),
+            " I: "
+                .set_style(context.theme.block_header)
+                .fg(context.theme.hotkey_fg)
+                .bold(),
+            "IWAD ".set_style(context.theme.block_header),
         ]));
     let iwad_inner_area = iwad_block.inner(iwad_area);
     let iwad_path = active_profile
@@ -397,8 +442,11 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " F: ".bold().style(context.theme.hotkey),
-            "Files ".bold().style(context.theme.block_header),
+            " F: "
+                .set_style(context.theme.block_header)
+                .fg(context.theme.hotkey_fg)
+                .bold(),
+            "Files ".set_style(context.theme.block_header),
         ]));
     let files_inner_area = files_block.inner(files_area);
     let files_list = List::new(active_profile_files.into_iter().map(|f| {
@@ -419,13 +467,13 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " Wrappers ".bold().style(context.theme.block_header),
+            " Wrappers ".set_style(context.theme.block_header),
         ]));
     frame.render_widget(&wrappers_block, wrappers_area);
     frame.render_widget(
         List::new(vec![
             Line::from(vec![
-                "M: ".bold().style(context.theme.hotkey),
+                "M: ".fg(context.theme.hotkey_fg).bold(),
                 "Mangohud:  ".into(),
                 active_profile
                     .and_then(|p| {
@@ -435,7 +483,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
                     .unwrap_or("No".set_style(context.theme.wrapper_off)),
             ]),
             Line::from(vec![
-                "P: ".bold().style(context.theme.hotkey),
+                "P: ".fg(context.theme.hotkey_fg).bold(),
                 "Prime-Run: ".into(),
                 active_profile
                     .and_then(|p| {
@@ -445,7 +493,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
                     .unwrap_or("No".set_style(context.theme.wrapper_off)),
             ]),
             Line::from(vec![
-                "U: ".bold().style(context.theme.hotkey),
+                "U: ".fg(context.theme.hotkey_fg).bold(),
                 "Umu-Run:   ".into(),
                 active_profile
                     .and_then(|p| p.umu_protonpath.as_ref())
@@ -466,7 +514,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     let stats_block = Block::bordered()
         .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(" Stats ".bold().style(context.theme.block_header));
+        .title(" Stats ".set_style(context.theme.block_header));
     frame.render_widget(&stats_block, stats_area);
     frame.render_widget(
         List::new(vec![
@@ -521,13 +569,13 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
             .border_style(context.theme.block_border)
             .padding(Padding::uniform(1))
             .title(Line::from(vec![
-                " Commandline ".bold().style(context.theme.block_header),
+                " Commandline ".set_style(context.theme.block_header),
             ]))
             .title_bottom(
                 Line::from(if state.just_copied_commandline {
                     vec![" Copied! ".bold().style(context.theme.option_primary)]
                 } else {
-                    vec![" C: ".bold().style(context.theme.hotkey), "Copy ".into()]
+                    vec![" C: ".bold().style(context.theme.hotkey_fg), "Copy ".into()]
                 })
                 .right_aligned(),
             ),
@@ -539,21 +587,28 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " Options ".bold().style(context.theme.block_header),
+            " Options ".set_style(context.theme.block_header),
         ]));
     frame.render_widget(&options_block, options_area);
     frame.render_widget(
-        List::new(vec![Line::from(vec![
-            "Alt+S: ".blue().bold(),
-            "Profile sorting: ".into(),
-            format!("{:?}", state.profile_sorting).set_style(
-                if state.profile_sorting == ProfileSorting::Manual {
-                    context.theme.option_secondary
-                } else {
-                    context.theme.option_primary
-                },
-            ),
-        ])]),
+        List::new(vec![
+            Line::from(vec![
+                "Alt+S: ".fg(context.theme.hotkey_fg).bold(),
+                "Profile sorting: ".into(),
+                format!("{:?}", state.profile_sorting).set_style(
+                    if state.profile_sorting == ProfileSorting::Manual {
+                        context.theme.option_secondary
+                    } else {
+                        context.theme.option_primary
+                    },
+                ),
+            ]),
+            Line::from(vec![
+                "Alt+T: ".fg(context.theme.hotkey_fg).bold(),
+                "Color theme:     ".into(),
+                format!("{:?}", state.active_theme_type).set_style(context.theme.option_primary),
+            ]),
+        ]),
         options_block.inner(options_area),
     );
 }
@@ -742,6 +797,9 @@ fn handle_main_screen_event(
                             );
                             state.active_screen = Screen::SourceportPicker;
                         }
+                    }
+                    KeyCode::Char('t') if k.modifiers.contains(KeyModifiers::ALT) => {
+                        state.active_theme_type = toggle_theme_type(state.active_theme_type);
                     }
                     KeyCode::Char('i') if profiles_count > 0 => {
                         cd_to_path_or_home(
@@ -1061,6 +1119,15 @@ fn toggle_profile_sorting(mode: ProfileSorting) -> ProfileSorting {
     }
 }
 
+fn toggle_theme_type(mode: ThemeType) -> ThemeType {
+    match mode {
+        ThemeType::Native => ThemeType::Alternative,
+        ThemeType::Alternative => ThemeType::BlackAndWhite,
+        ThemeType::BlackAndWhite => ThemeType::Custom,
+        ThemeType::Custom => ThemeType::Native,
+    }
+}
+
 fn find_installed_proton_runners() -> Vec<PathBuf> {
     let home = std::env::var("HOME").unwrap_or_default();
     if home.is_empty() {
@@ -1168,5 +1235,50 @@ fn sort_profiles(state: &mut State) {
             .enumerate()
             .find(|(_, p)| p.created_at == created_at)
             .map_or(0, |(idx, _)| idx);
+    }
+}
+
+fn get_theme(theme_type: ThemeType) -> Theme {
+    match theme_type {
+        ThemeType::BlackAndWhite => Theme {
+            block_border: Color::White.into(),
+            block_header: Style::default().white(),
+            hint_bg: Color::Reset.into(),
+            hotkey_fg: Color::White.into(),
+            profile_primary: Color::White.into(),
+            profile_secondary: Color::White.into(),
+            sourceport: Color::White.into(),
+            iwad: Color::White.into(),
+            file_primary: Color::White.into(),
+            file_secondary: Color::White.into(),
+            wrapper_on: Color::White.into(),
+            wrapper_off: Color::White.into(),
+            proton_version: Color::White.into(),
+            option_primary: Color::White.into(),
+            option_secondary: Color::White.into(),
+            stat_primary: Color::White.into(),
+            stat_secondary: Color::White.into(),
+            commandline_preview: Color::White.into(),
+        },
+        _ => Theme {
+            block_border: Color::White.into(),
+            block_header: Style::default().white(),
+            hint_bg: Color::Black,
+            hotkey_fg: Color::Blue,
+            profile_primary: Style::default().bg(Color::Black).fg(Color::Reset),
+            profile_secondary: Color::White.into(),
+            sourceport: Color::Magenta.into(),
+            iwad: Color::Green.into(),
+            file_primary: Color::Green.into(),
+            file_secondary: Color::Cyan.into(),
+            wrapper_on: Color::Green.into(),
+            wrapper_off: Color::Red.into(),
+            proton_version: Color::Magenta.into(),
+            stat_primary: Color::Green.into(),
+            stat_secondary: Color::Yellow.into(),
+            commandline_preview: Color::DarkGray.into(),
+            option_primary: Color::Green.into(),
+            option_secondary: Color::Cyan.into(),
+        },
     }
 }
