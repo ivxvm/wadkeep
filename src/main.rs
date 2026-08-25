@@ -43,6 +43,7 @@ impl ToString for WrapperMode {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct Profile {
     title: String,
     sourceport: Option<String>,
@@ -135,6 +136,7 @@ enum ThemeType {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct State {
     #[serde(skip)]
     active_profile_idx: usize,
@@ -1043,13 +1045,19 @@ fn create_new_profile(state: &State) -> Profile {
 }
 
 fn cd_to_path_or_home(path: Option<String>, context: &mut Context) {
-    match path {
-        Some(f) => context.file_explorer.set_working_file(f).unwrap(),
-        None => context
+    path.and_then(|f| {
+        context
+            .file_explorer
+            .set_working_file(f)
+            .inspect_err(|e| warn!("Couldn't set working file: {:?}", e))
+            .ok()
+    })
+    .or_else(|| {
+        context
             .file_explorer
             .set_cwd(context.home_path.clone())
-            .unwrap(),
-    }
+            .ok()
+    });
 }
 
 fn find_primary_game_file(paths: &[String]) -> (Option<String>, Option<Wad>) {
