@@ -18,7 +18,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
     fmt::Debug,
-    fs::rename,
+    fs::{self, rename},
     ops::Add,
     path::{Path, PathBuf},
     process::Command,
@@ -90,6 +90,7 @@ struct Theme {
     iwad: Style,
     file_primary: Style,
     file_secondary: Style,
+    file_error: Style,
     wrapper_on: Style,
     wrapper_off: Style,
     proton_version: Style,
@@ -417,10 +418,16 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     let sourceport_inner_area = sourceport_block.inner(sourceport_area);
     let sourceport_path = active_profile
         .and_then(|p| p.sourceport.clone())
-        .unwrap_or(String::new())
-        .set_style(context.theme.sourceport);
+        .unwrap_or(String::new());
     frame.render_widget(sourceport_block, sourceport_area);
-    frame.render_widget(Text::from(sourceport_path), sourceport_inner_area);
+    frame.render_widget(
+        Text::from(if fs::exists(&sourceport_path).unwrap_or(false) {
+            sourceport_path.set_style(context.theme.sourceport)
+        } else {
+            sourceport_path.set_style(context.theme.file_error)
+        }),
+        sourceport_inner_area,
+    );
 
     let iwad_block = Block::bordered()
         .border_style(context.theme.block_border)
@@ -435,10 +442,16 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     let iwad_inner_area = iwad_block.inner(iwad_area);
     let iwad_path = active_profile
         .and_then(|p| p.iwad.clone())
-        .unwrap_or(String::new())
-        .set_style(context.theme.iwad);
+        .unwrap_or(String::new());
     frame.render_widget(iwad_block, iwad_area);
-    frame.render_widget(Text::from(iwad_path), iwad_inner_area);
+    frame.render_widget(
+        if fs::exists(&iwad_path).unwrap_or(false) {
+            iwad_path.set_style(context.theme.file_primary)
+        } else {
+            iwad_path.set_style(context.theme.file_error)
+        },
+        iwad_inner_area,
+    );
 
     let files_block = Block::bordered()
         .border_style(context.theme.block_border)
@@ -452,13 +465,17 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         ]));
     let files_inner_area = files_block.inner(files_area);
     let files_list = List::new(active_profile_files.into_iter().map(|f| {
-        if active_profile
-            .and_then(|p| p.primary_file.as_ref())
-            .map_or(false, |pf| pf == &f)
-        {
-            f.set_style(context.theme.file_primary)
+        if fs::exists(&f).unwrap_or(false) {
+            if active_profile
+                .and_then(|p| p.primary_file.as_ref())
+                .map_or(false, |pf| pf == &f)
+            {
+                f.set_style(context.theme.file_primary)
+            } else {
+                f.set_style(context.theme.file_secondary)
+            }
         } else {
-            f.set_style(context.theme.file_secondary)
+            f.set_style(context.theme.file_error)
         }
     }));
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
@@ -1259,6 +1276,7 @@ fn get_theme(theme_type: ThemeType) -> Theme {
             iwad: Color::White.into(),
             file_primary: Color::White.into(),
             file_secondary: Color::White.into(),
+            file_error: Color::White.into(),
             wrapper_on: Color::White.into(),
             wrapper_off: Color::White.into(),
             proton_version: Color::White.into(),
@@ -1277,8 +1295,9 @@ fn get_theme(theme_type: ThemeType) -> Theme {
             profile_secondary: Color::White.into(),
             sourceport: Color::Magenta.into(),
             iwad: Color::Green.into(),
-            file_primary: Color::Green.into(),
-            file_secondary: Color::Cyan.into(),
+            file_primary: Style::default().fg(Color::Green).bold(),
+            file_secondary: Style::default().fg(Color::Green),
+            file_error: Style::default().fg(Color::Red),
             wrapper_on: Color::Green.into(),
             wrapper_off: Color::Red.into(),
             proton_version: Color::Magenta.into(),
