@@ -263,9 +263,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         frame.render_widget(
             Line::from(vec![
                 " Press ".bg(context.theme.hint_bg),
-                "D".bold()
-                    .bg(context.theme.hint_bg)
-                    .fg(context.theme.hotkey_fg),
+                "D".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
                 " again to confirm ".bg(context.theme.hint_bg),
             ])
             .centered(),
@@ -274,42 +272,26 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     } else {
         let mut nav_line = Line::from(vec![
             " Up/Down, J/K, Tab: "
-                .bold()
                 .bg(context.theme.hint_bg)
                 .fg(context.theme.hotkey_fg),
             "Navigate ".bg(context.theme.hint_bg),
         ]);
         let mut run_line = Line::from(vec![
-            " R: "
-                .bold()
-                .bg(context.theme.hint_bg)
-                .fg(context.theme.hotkey_fg),
+            " R: ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
             "Run ".bg(context.theme.hint_bg),
         ]);
         let mut manage_line = Line::from(vec![
-            " A: "
-                .bold()
-                .bg(context.theme.hint_bg)
-                .fg(context.theme.hotkey_fg),
+            " A: ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
             "Add ".bg(context.theme.hint_bg),
             " ".into(),
-            " D: "
-                .bold()
-                .bg(context.theme.hint_bg)
-                .fg(context.theme.hotkey_fg),
+            " D: ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
             "Delete ".bg(context.theme.hint_bg),
         ]);
         let mut extra_line = Line::from(vec![
-            " /:"
-                .bold()
-                .bg(context.theme.hint_bg)
-                .fg(context.theme.hotkey_fg),
+            " /:".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
             " About ".bg(context.theme.hint_bg),
             " ".into(),
-            " Q:"
-                .bold()
-                .bg(context.theme.hint_bg)
-                .fg(context.theme.hotkey_fg),
+            " Q:".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
             " Quit ".bg(context.theme.hint_bg),
         ]);
         let total_width =
@@ -317,37 +299,21 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         if total_width as u16 >= frame.area().width {
             nav_line = Line::from(vec![
                 " Up/Down, J/K, Tab "
-                    .bold()
                     .bg(context.theme.hint_bg)
                     .fg(context.theme.hotkey_fg),
             ]);
             run_line = Line::from(vec![
-                " R "
-                    .bold()
-                    .bg(context.theme.hint_bg)
-                    .fg(context.theme.hotkey_fg),
+                " R ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
             ]);
             manage_line = Line::from(vec![
-                " A "
-                    .bold()
-                    .bg(context.theme.hint_bg)
-                    .fg(context.theme.hotkey_fg),
+                " A ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
                 " ".into(),
-                " D "
-                    .bold()
-                    .bg(context.theme.hint_bg)
-                    .fg(context.theme.hotkey_fg),
+                " D ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
             ]);
             extra_line = Line::from(vec![
-                " / "
-                    .bold()
-                    .bg(context.theme.hint_bg)
-                    .fg(context.theme.hotkey_fg),
+                " / ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
                 " ".into(),
-                " Q "
-                    .bold()
-                    .bg(context.theme.hint_bg)
-                    .fg(context.theme.hotkey_fg),
+                " Q ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
             ]);
         }
         let hints_layout = Layout::horizontal([
@@ -411,8 +377,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         .title(Line::from(vec![
             " S: "
                 .set_style(context.theme.block_header)
-                .fg(context.theme.hotkey_fg)
-                .bold(),
+                .fg(context.theme.hotkey_fg),
             "Sourceport ".set_style(context.theme.block_header),
         ]));
     let sourceport_inner_area = sourceport_block.inner(sourceport_area);
@@ -435,8 +400,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         .title(Line::from(vec![
             " I: "
                 .set_style(context.theme.block_header)
-                .fg(context.theme.hotkey_fg)
-                .bold(),
+                .fg(context.theme.hotkey_fg),
             "IWAD ".set_style(context.theme.block_header),
         ]));
     let iwad_inner_area = iwad_block.inner(iwad_area);
@@ -459,8 +423,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         .title(Line::from(vec![
             " F: "
                 .set_style(context.theme.block_header)
-                .fg(context.theme.hotkey_fg)
-                .bold(),
+                .fg(context.theme.hotkey_fg),
             "Files ".set_style(context.theme.block_header),
         ]));
     let files_inner_area = files_block.inner(files_area);
@@ -492,7 +455,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     frame.render_widget(
         List::new(vec![
             Line::from(vec![
-                "M: ".fg(context.theme.hotkey_fg).bold(),
+                "M: ".fg(context.theme.hotkey_fg),
                 "Mangohud:  ".into(),
                 active_profile
                     .and_then(|p| {
@@ -502,7 +465,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
                     .unwrap_or("No".set_style(context.theme.wrapper_off)),
             ]),
             Line::from(vec![
-                "P: ".fg(context.theme.hotkey_fg).bold(),
+                "P: ".fg(context.theme.hotkey_fg),
                 "Prime-Run: ".into(),
                 active_profile
                     .and_then(|p| {
@@ -512,7 +475,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
                     .unwrap_or("No".set_style(context.theme.wrapper_off)),
             ]),
             Line::from(vec![
-                "U: ".fg(context.theme.hotkey_fg).bold(),
+                "U: ".fg(context.theme.hotkey_fg),
                 "Umu-Run:   ".into(),
                 active_profile
                     .and_then(|p| p.umu_protonpath.as_ref())
@@ -592,9 +555,9 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
             ]))
             .title_bottom(
                 Line::from(if state.just_copied_commandline {
-                    vec![" Copied! ".bold().style(context.theme.option_primary)]
+                    vec![" Copied! ".set_style(context.theme.option_primary)]
                 } else {
-                    vec![" C: ".bold().style(context.theme.hotkey_fg), "Copy ".into()]
+                    vec![" C: ".set_style(context.theme.hotkey_fg), "Copy ".into()]
                 })
                 .right_aligned(),
             ),
@@ -612,7 +575,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     frame.render_widget(
         List::new(vec![
             Line::from(vec![
-                "Alt+S: ".fg(context.theme.hotkey_fg).bold(),
+                "Alt+S: ".fg(context.theme.hotkey_fg),
                 "Profile sorting: ".into(),
                 format!("{:?}", state.profile_sorting).set_style(
                     if state.profile_sorting == ProfileSorting::Manual {
@@ -623,7 +586,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
                 ),
             ]),
             Line::from(vec![
-                "Alt+T: ".fg(context.theme.hotkey_fg).bold(),
+                "Alt+T: ".fg(context.theme.hotkey_fg),
                 "Color theme:     ".into(),
                 format!("{:?}", state.active_theme_type).set_style(context.theme.option_primary),
             ]),
@@ -634,19 +597,19 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
 
 fn render_file_manager_screen(state: &State, frame: &mut Frame) {
     let files_instructions = vec![
-        " Up/Down:".blue().bold(),
+        " Up/Down:".blue(),
         " Prev/Next ".into(),
-        "A:".blue().bold(),
+        "A:".blue(),
         " Add ".into(),
-        "D: ".blue().bold(),
+        "D: ".blue(),
         " Delete ".into(),
         "E:".blue().into(),
         " Edit ".into(),
-        "Q:".blue().bold(),
+        "Q:".blue(),
         " Quit ".into(),
     ];
     let files_block = Block::bordered()
-        .title(" Files ".bold())
+        .title(" Files ")
         .title_bottom(Line::from(files_instructions).centered());
     let files_inner_area = files_block.inner(frame.area());
     let active_profile = &state.profiles[state.active_profile_idx];
@@ -658,11 +621,11 @@ fn render_file_manager_screen(state: &State, frame: &mut Frame) {
 
 fn render_proton_picker_screen(state: &State, context: &Context, frame: &mut Frame) {
     let instructions = vec![
-        " Up/Down:".blue().bold(),
+        " Up/Down:".blue(),
         " Prev/Next ".into(),
-        " Enter:".blue().bold(),
+        " Enter:".blue(),
         " Select ".into(),
-        "Q:".blue().bold(),
+        "Q:".blue(),
         " Quit ".into(),
     ];
     let protons_list = List::new(
@@ -675,7 +638,7 @@ fn render_proton_picker_screen(state: &State, context: &Context, frame: &mut Fra
     .highlight_symbol("> ");
     let mut protons_list_state = ListState::default().with_selected(Some(state.active_proton_idx));
     let protons_block = Block::bordered()
-        .title(" Protons ".bold())
+        .title(" Protons ")
         .title_bottom(Line::from(instructions).centered());
     let protons_inner_area = protons_block.inner(frame.area());
     frame.render_widget(protons_block, frame.area());
