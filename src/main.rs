@@ -26,6 +26,7 @@ use std::{
 };
 
 const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
+const SCREENSHOT_DATE_FORMAT: &str = "%Y_%m_%d__%H_%M_%S__%3f";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 enum WrapperMode {
@@ -87,7 +88,6 @@ struct Theme {
     profile_primary: Style,
     profile_secondary: Style,
     sourceport: Style,
-    iwad: Style,
     file_primary: Style,
     file_secondary: Style,
     file_error: Style,
@@ -108,6 +108,7 @@ enum Screen {
     SourceportPicker,
     IwadPicker,
     FileManager,
+    ScreenshotFolderPicker,
     ProtonPicker,
 }
 
@@ -136,6 +137,14 @@ enum ThemeType {
     Custom,
 }
 
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
+enum ScreenshotMode {
+    #[default]
+    Default,
+    SingleFolder,
+    FolderPerProfile,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct State {
@@ -156,8 +165,10 @@ struct State {
     #[serde(skip)]
     just_copied_commandline: bool,
     profiles: Vec<Profile>,
-    profile_sorting: ProfileSorting,
-    active_theme_type: ThemeType,
+    profile_ordering: ProfileSorting,
+    color_scheme: ThemeType,
+    screenshot_mode: ScreenshotMode,
+    screenshot_folder: String,
     recent_sourceports: Vec<String>,
     recent_iwads: Vec<String>,
     last_sourceport_path: Option<String>,
@@ -170,8 +181,10 @@ struct Context {
     clipboard: Clipboard,
     commandline: Option<Command>,
     proton_runners: Vec<PathBuf>,
-    home_path: String,
     theme: Theme,
+    zdoom_regex: Regex,
+    nugget_regex: Regex,
+    image_regex: Regex,
 }
 
 fn main() -> color_eyre::Result<()> {
@@ -200,7 +213,13 @@ fn app() -> std::io::Result<()> {
     state.active_file_idx = 0;
     state.active_proton_idx = 0;
     state.active_screen = Screen::Main;
-    let theme = get_theme(state.active_theme_type);
+    if state.screenshot_folder.is_empty() {
+        state.screenshot_folder = dirs::picture_dir()
+            .or_else(|| dirs::home_dir())
+            .map(|p| p.join("avtui/").display().to_string())
+            .unwrap_or_default();
+    }
+    let theme = get_theme(state.color_scheme);
     let mut context = Context {
         file_explorer: FileExplorerBuilder::build_with_theme(
             ratatui_explorer::Theme::default()
@@ -210,17 +229,17 @@ fn app() -> std::io::Result<()> {
         clipboard: Clipboard::new().unwrap(),
         commandline: None,
         proton_runners: Vec::new(),
-        home_path: std::env::home_dir()
-            .and_then(|b| b.to_str().map(|s| s.to_string()))
-            .unwrap_or_else(|| "/".to_owned()),
         theme,
+        zdoom_regex: Regex::new(r"(?i)uzdoom").unwrap(),
+        nugget_regex: Regex::new(r"(?i)nugget").unwrap(),
+        image_regex: Regex::new(r"(?i)\.(png|jpe?g)$").unwrap(),
     };
     if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
         profile.invalidate();
     }
     loop {
         context.commandline = build_cmd(&state);
-        context.theme = get_theme(state.active_theme_type);
+        context.theme = get_theme(state.color_scheme);
         terminal.draw(|frame| render(&state, &mut context, frame))?;
         state.just_copied_commandline = false;
         handle_event(
@@ -242,7 +261,7 @@ fn render(state: &State, context: &mut Context, frame: &mut Frame) {
         Screen::Main => {
             render_main_screen(state, context, frame);
         }
-        Screen::SourceportPicker | Screen::IwadPicker => {
+        Screen::SourceportPicker | Screen::IwadPicker | Screen::ScreenshotFolderPicker => {
             frame.render_widget_ref(context.file_explorer.widget(), frame.area())
         }
         Screen::FileManager => match state.active_file_manager_screen {
@@ -575,10 +594,15 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     frame.render_widget(
         List::new(vec![
             Line::from(vec![
-                "Alt+S: ".fg(context.theme.hotkey_fg),
-                "Profile sorting: ".into(),
-                format!("{:?}", state.profile_sorting).set_style(
-                    if state.profile_sorting == ProfileSorting::Manual {
+                "Alt+C: ".fg(context.theme.hotkey_fg),
+                "Color scheme:       ".into(),
+                format!("{:?}", state.color_scheme).set_style(context.theme.option_primary),
+            ]),
+            Line::from(vec![
+                "Alt+O: ".fg(context.theme.hotkey_fg),
+                "Profile ordering:   ".into(),
+                format!("{:?}", state.profile_ordering).set_style(
+                    if state.profile_ordering == ProfileSorting::Manual {
                         context.theme.option_secondary
                     } else {
                         context.theme.option_primary
@@ -586,10 +610,19 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
                 ),
             ]),
             Line::from(vec![
-                "Alt+T: ".fg(context.theme.hotkey_fg),
-                "Color theme:     ".into(),
-                format!("{:?}", state.active_theme_type).set_style(context.theme.option_primary),
+                "Alt+S: ".fg(context.theme.hotkey_fg),
+                "Screenshot mode:    ".into(),
+                format!("{:?}", state.screenshot_mode).set_style(context.theme.option_primary),
             ]),
+            if state.screenshot_mode == ScreenshotMode::Default {
+                Line::from(vec![])
+            } else {
+                Line::from(vec![
+                    "Alt+F: ".fg(context.theme.hotkey_fg),
+                    "Screenshot folder:  ".into(),
+                    format!("{}", state.screenshot_folder).set_style(context.theme.option_primary),
+                ])
+            },
         ]),
         options_block.inner(options_area),
     );
@@ -655,7 +688,7 @@ fn handle_event(
         Screen::Main => handle_main_screen_event(&event, &mut state, context, terminal),
         Screen::FileManager => handle_file_manager_event(&event, &mut state, context),
         Screen::ProtonPicker => handle_proton_picker_event(&event, &mut state, context),
-        Screen::SourceportPicker | Screen::IwadPicker => {
+        Screen::SourceportPicker | Screen::IwadPicker | Screen::ScreenshotFolderPicker => {
             if let Event::Key(k) = event
                 && k.kind == KeyEventKind::Press
             {
@@ -664,7 +697,9 @@ fn handle_event(
                         state.active_screen = Screen::Main;
                     }
                     KeyCode::Enter => {
-                        if !try_open_folder(&mut context.file_explorer) {
+                        if state.active_screen == Screen::ScreenshotFolderPicker
+                            || !try_open_folder(&mut context.file_explorer)
+                        {
                             let path = context.file_explorer.current().path.display().to_string();
                             let active_profile = &mut state.profiles[state.active_profile_idx];
                             match state.active_screen {
@@ -675,6 +710,9 @@ fn handle_event(
                                 Screen::IwadPicker => {
                                     active_profile.iwad = Some(path.clone());
                                     state.last_iwad_path = Some(path);
+                                }
+                                Screen::ScreenshotFolderPicker => {
+                                    state.screenshot_folder = path.clone();
                                 }
                                 _ => {}
                             }
@@ -727,7 +765,7 @@ fn handle_main_screen_event(
                     }
                     KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
                         if k.modifiers.contains(KeyModifiers::SHIFT)
-                            && state.profile_sorting == ProfileSorting::Manual
+                            && state.profile_ordering == ProfileSorting::Manual
                         {
                             handle_profile_swap(&mut state, -1);
                         } else {
@@ -736,7 +774,7 @@ fn handle_main_screen_event(
                     }
                     KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
                         if k.modifiers.contains(KeyModifiers::SHIFT)
-                            && state.profile_sorting == ProfileSorting::Manual
+                            && state.profile_ordering == ProfileSorting::Manual
                         {
                             handle_profile_swap(&mut state, 1);
                         } else {
@@ -753,6 +791,34 @@ fn handle_main_screen_event(
                                 profile.last_session_playtime = now.elapsed();
                                 profile.total_playtime =
                                     profile.total_playtime.add(profile.last_session_playtime);
+                                let screenshots_folder = get_screenshots_folder(
+                                    context,
+                                    profile.sourceport.as_ref().unwrap(),
+                                    true,
+                                )
+                                .unwrap();
+                                match state.screenshot_mode {
+                                    ScreenshotMode::SingleFolder => {
+                                        copy_screenshots(
+                                            context,
+                                            screenshots_folder,
+                                            &state.screenshot_folder,
+                                            profile.last_played.unwrap(),
+                                        )
+                                        .unwrap();
+                                    }
+                                    ScreenshotMode::FolderPerProfile => {
+                                        copy_screenshots(
+                                            context,
+                                            screenshots_folder,
+                                            PathBuf::from(&state.screenshot_folder)
+                                                .join(&profile.title),
+                                            profile.last_played.unwrap(),
+                                        )
+                                        .unwrap();
+                                    }
+                                    _ => {}
+                                }
                                 sort_profiles(state);
                                 *terminal = ratatui::init();
                             }
@@ -767,8 +833,8 @@ fn handle_main_screen_event(
                     }
                     KeyCode::Char('s') if profiles_count > 0 => {
                         if k.modifiers.contains(KeyModifiers::ALT) {
-                            state.profile_sorting = toggle_profile_sorting(state.profile_sorting);
-                            sort_profiles(state);
+                            state.screenshot_mode =
+                                toggle_screenshot_storage(state.screenshot_mode);
                         } else {
                             cd_to_path_or_home(
                                 active_profile
@@ -779,9 +845,6 @@ fn handle_main_screen_event(
                             );
                             state.active_screen = Screen::SourceportPicker;
                         }
-                    }
-                    KeyCode::Char('t') if k.modifiers.contains(KeyModifiers::ALT) => {
-                        state.active_theme_type = toggle_theme_type(state.active_theme_type);
                     }
                     KeyCode::Char('i') if profiles_count > 0 => {
                         cd_to_path_or_home(
@@ -794,7 +857,12 @@ fn handle_main_screen_event(
                         state.active_screen = Screen::IwadPicker;
                     }
                     KeyCode::Char('f') if profiles_count > 0 => {
-                        state.active_screen = Screen::FileManager;
+                        if k.modifiers.contains(KeyModifiers::ALT) {
+                            cd_to_path_or_home(state.screenshot_folder.clone().into(), context);
+                            state.active_screen = Screen::ScreenshotFolderPicker;
+                        } else {
+                            state.active_screen = Screen::FileManager;
+                        }
                     }
                     KeyCode::Char('u') if profiles_count > 0 => {
                         context.proton_runners = find_installed_proton_runners();
@@ -811,9 +879,13 @@ fn handle_main_screen_event(
                         state.active_screen = Screen::ProtonPicker;
                     }
                     KeyCode::Char('c') if profiles_count > 0 => {
-                        if let Some(cmd) = context.commandline.as_ref() {
-                            state.just_copied_commandline = true;
-                            context.clipboard.set_text(format!("{:?}", cmd)).unwrap();
+                        if k.modifiers.contains(KeyModifiers::ALT) {
+                            state.color_scheme = toggle_color_scheme(state.color_scheme);
+                        } else {
+                            if let Some(cmd) = context.commandline.as_ref() {
+                                state.just_copied_commandline = true;
+                                context.clipboard.set_text(format!("{:?}", cmd)).unwrap();
+                            }
                         }
                     }
                     KeyCode::Char('m') if profiles_count > 0 => {
@@ -824,6 +896,13 @@ fn handle_main_screen_event(
                     KeyCode::Char('p') if profiles_count > 0 => {
                         if let Some(profile) = &mut active_profile {
                             profile.primerun_mode = toggle_wrapper_mode(profile.primerun_mode);
+                        }
+                    }
+                    KeyCode::Char('o') if profiles_count > 0 => {
+                        if k.modifiers.contains(KeyModifiers::ALT) {
+                            state.profile_ordering =
+                                toggle_profile_ordering(state.profile_ordering);
+                            sort_profiles(state);
                         }
                     }
                     _ => {}
@@ -1035,7 +1114,7 @@ fn cd_to_path_or_home(path: Option<String>, context: &mut Context) {
     .or_else(|| {
         context
             .file_explorer
-            .set_cwd(context.home_path.clone())
+            .set_cwd(dirs::home_dir().unwrap_or("/".into()))
             .ok()
     });
 }
@@ -1099,7 +1178,7 @@ fn toggle_wrapper_mode(mode: Option<WrapperMode>) -> Option<WrapperMode> {
     }
 }
 
-fn toggle_profile_sorting(mode: ProfileSorting) -> ProfileSorting {
+fn toggle_profile_ordering(mode: ProfileSorting) -> ProfileSorting {
     match mode {
         ProfileSorting::Recency => ProfileSorting::Playtime,
         ProfileSorting::Playtime => ProfileSorting::Manual,
@@ -1107,7 +1186,15 @@ fn toggle_profile_sorting(mode: ProfileSorting) -> ProfileSorting {
     }
 }
 
-fn toggle_theme_type(mode: ThemeType) -> ThemeType {
+fn toggle_screenshot_storage(mode: ScreenshotMode) -> ScreenshotMode {
+    match mode {
+        ScreenshotMode::Default => ScreenshotMode::SingleFolder,
+        ScreenshotMode::SingleFolder => ScreenshotMode::FolderPerProfile,
+        ScreenshotMode::FolderPerProfile => ScreenshotMode::Default,
+    }
+}
+
+fn toggle_color_scheme(mode: ThemeType) -> ThemeType {
     match mode {
         ThemeType::Native => ThemeType::Alternative,
         ThemeType::Alternative => ThemeType::BlackAndWhite,
@@ -1117,17 +1204,14 @@ fn toggle_theme_type(mode: ThemeType) -> ThemeType {
 }
 
 fn find_installed_proton_runners() -> Vec<PathBuf> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    if home.is_empty() {
-        return Vec::new();
-    }
+    let home = dirs::home_dir().unwrap_or_default();
     let mut options = Vec::new();
     let compat_tool_dirs = [
-        format!("{home}/.steam/steam/compatibilitytools.d"),
-        format!("{home}/.var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d"),
+        home.join(".steam/steam/compatibilitytools.d"),
+        home.join(".var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d"),
     ];
     for dir in compat_tool_dirs {
-        if let Ok(entries) = std::fs::read_dir(dir) {
+        if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 if entry.path().is_dir() {
                     options.push(entry.path().to_path_buf());
@@ -1135,8 +1219,8 @@ fn find_installed_proton_runners() -> Vec<PathBuf> {
             }
         }
     }
-    let common_dir = format!("{home}/.steam/steam/steamapps/common");
-    if let Ok(entries) = std::fs::read_dir(common_dir) {
+    let common_dir = home.join(".steam/steam/steamapps/common");
+    if let Ok(entries) = fs::read_dir(common_dir) {
         for entry in entries.flatten() {
             if entry.path().is_dir() {
                 if let Some(name) = entry.file_name().to_str()
@@ -1203,7 +1287,7 @@ fn sort_profiles(state: &mut State) {
         .profiles
         .get(state.active_profile_idx)
         .map(|p| p.created_at);
-    match state.profile_sorting {
+    match state.profile_ordering {
         ProfileSorting::Recency => {
             state
                 .profiles
@@ -1236,7 +1320,6 @@ fn get_theme(theme_type: ThemeType) -> Theme {
             profile_primary: Color::White.into(),
             profile_secondary: Color::White.into(),
             sourceport: Color::White.into(),
-            iwad: Color::White.into(),
             file_primary: Color::White.into(),
             file_secondary: Color::White.into(),
             file_error: Color::White.into(),
@@ -1257,7 +1340,6 @@ fn get_theme(theme_type: ThemeType) -> Theme {
             profile_primary: Style::default().bg(Color::Black).fg(Color::Reset),
             profile_secondary: Color::White.into(),
             sourceport: Color::Magenta.into(),
-            iwad: Color::Green.into(),
             file_primary: Style::default().fg(Color::Blue),
             file_secondary: Style::default().fg(Color::Green),
             file_error: Style::default().fg(Color::Red),
@@ -1271,4 +1353,69 @@ fn get_theme(theme_type: ThemeType) -> Theme {
             option_secondary: Color::Cyan.into(),
         },
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+enum ScreenshotBehaviour {
+    Cwd,
+    UZDoom,
+}
+
+fn get_screenshot_behaviour(context: &Context, sourceport: &str) -> ScreenshotBehaviour {
+    if context.zdoom_regex.is_match(sourceport) {
+        ScreenshotBehaviour::UZDoom
+    } else {
+        ScreenshotBehaviour::Cwd
+    }
+}
+
+fn get_screenshots_folder(
+    context: &Context,
+    sourceport: &str,
+    is_using_umu: bool,
+) -> Option<PathBuf> {
+    match get_screenshot_behaviour(context, sourceport) {
+        ScreenshotBehaviour::UZDoom => {
+            let wineprefix = std::env::var("WINEPREFIX")
+                .map(PathBuf::from)
+                .ok()
+                .or_else(|| dirs::home_dir().map(|p| p.join("Games/umu/umu-default")));
+            wineprefix.map(|p| p.join("drive_c/users/ivxvm/Pictures/Screenshots/UZDoom/"))
+        }
+        ScreenshotBehaviour::Cwd => PathBuf::from(sourceport).parent().map(PathBuf::from),
+    }
+}
+
+fn copy_screenshots(
+    context: &Context,
+    source_folder: impl AsRef<Path>,
+    target_folder: impl AsRef<Path>,
+    from_date: DateTime<Local>,
+) -> std::io::Result<()> {
+    fs::create_dir_all(&target_folder)?;
+    for screenshot in fs::read_dir(source_folder)? {
+        if let Ok(screenshot) = screenshot {
+            let path = screenshot.path();
+            if context
+                .image_regex
+                .is_match(path.to_str().unwrap_or_default())
+            {
+                let modified = DateTime::<Local>::from(fs::metadata(&path)?.modified()?);
+                if modified >= from_date {
+                    let target_path = target_folder
+                        .as_ref()
+                        .join(modified.format(SCREENSHOT_DATE_FORMAT).to_string())
+                        .with_extension(path.extension().unwrap_or_default());
+                    if !fs::exists(&target_path).unwrap_or(false) {
+                        fs::copy(path, &target_path)?;
+                        fs::File::options()
+                            .write(true)
+                            .open(&target_path)?
+                            .set_modified(modified.into())?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
