@@ -414,9 +414,9 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "crustywad"
-version = "0.9.1"
+version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db685e53f69ff3155589874ba2e5bedb74c53239fa0cb5ccb6c9afe1caf51215"
+checksum = "3f30280d427d607e7442549c7fbc97522eb3309ab58026776cff55f5f5c57808"
 dependencies = [
  "binrw",
  "memmap2",
