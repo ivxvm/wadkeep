@@ -1264,6 +1264,7 @@ fn build_cmd(state: &State) -> Option<Command> {
     cmd.args(&argv[1..]);
     if let Some(protonpath) = &active_profile.umu_protonpath {
         cmd.env("PROTONPATH", protonpath);
+        cmd.env("UMU_RUNTIME_UPDATE", "0");
     }
     if active_profile.mangohud_mode == Some(WrapperMode::Env) {
         cmd.env("MANGOHUD", "1");
