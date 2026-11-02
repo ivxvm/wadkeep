@@ -162,6 +162,7 @@ struct State {
     profiles: Vec<Profile>,
     profile_ordering: ProfileSorting,
     color_scheme: ThemeType,
+    screenshot_action: ScreenshotAction,
     screenshot_mode: ScreenshotMode,
     screenshot_folder: String,
     recent_sourceports: Vec<String>,
@@ -178,7 +179,6 @@ struct Context {
     proton_runners: Vec<PathBuf>,
     theme: Theme,
     zdoom_regex: Regex,
-    nugget_regex: Regex,
     image_regex: Regex,
 }
 
@@ -227,7 +227,6 @@ fn app() -> std::io::Result<()> {
         proton_runners: Vec::new(),
         theme,
         zdoom_regex: Regex::new(r"(?i)uzdoom").unwrap(),
-        nugget_regex: Regex::new(r"(?i)nugget").unwrap(),
         image_regex: Regex::new(r"(?i)\.(png|jpe?g)$").unwrap(),
     };
     if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
@@ -607,11 +606,20 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
                 ),
             ]),
             Line::from(vec![
-                "Alt+S: ".fg(context.theme.hotkey_fg),
-                "Screenshot mode:    ".into(),
-                format!("{:?}", state.screenshot_mode).set_style(context.theme.option_primary),
+                "Alt+A: ".fg(context.theme.hotkey_fg),
+                "Screenshot action:  ".into(),
+                format!("{:?}", state.screenshot_action).set_style(context.theme.option_primary),
             ]),
-            if state.screenshot_mode == ScreenshotMode::Default {
+            if state.screenshot_action == ScreenshotAction::None {
+                Line::from(vec![])
+            } else {
+                Line::from(vec![
+                    "Alt+G: ".fg(context.theme.hotkey_fg),
+                    "Screenshot groups:  ".into(),
+                    format!("{:?}", state.screenshot_mode).set_style(context.theme.option_primary),
+                ])
+            },
+            if state.screenshot_action == ScreenshotAction::None {
                 Line::from(vec![])
             } else {
                 Line::from(vec![
@@ -788,32 +796,35 @@ fn handle_main_screen_event(
                                 profile.last_session_playtime = now.elapsed();
                                 profile.total_playtime =
                                     profile.total_playtime.add(profile.last_session_playtime);
-                                let screenshots_folder = get_screenshots_folder(
-                                    context,
-                                    profile.sourceport.as_ref().unwrap(),
-                                )
-                                .unwrap();
-                                match state.screenshot_mode {
-                                    ScreenshotMode::SingleFolder => {
-                                        copy_screenshots(
-                                            context,
-                                            screenshots_folder,
-                                            &state.screenshot_folder,
-                                            profile.last_played.unwrap(),
-                                        )
-                                        .unwrap();
+                                if state.screenshot_action != ScreenshotAction::None {
+                                    let screenshots_folder = get_screenshots_folder(
+                                        context,
+                                        profile.sourceport.as_ref().unwrap(),
+                                    )
+                                    .unwrap();
+                                    match state.screenshot_mode {
+                                        ScreenshotMode::SingleFolder => {
+                                            copy_screenshots(
+                                                context,
+                                                screenshots_folder,
+                                                &state.screenshot_folder,
+                                                profile.last_played.unwrap(),
+                                                state.screenshot_action == ScreenshotAction::Move,
+                                            )
+                                            .unwrap();
+                                        }
+                                        ScreenshotMode::FolderPerProfile => {
+                                            copy_screenshots(
+                                                context,
+                                                screenshots_folder,
+                                                PathBuf::from(&state.screenshot_folder)
+                                                    .join(&profile.title),
+                                                profile.last_played.unwrap(),
+                                                state.screenshot_action == ScreenshotAction::Move,
+                                            )
+                                            .unwrap();
+                                        }
                                     }
-                                    ScreenshotMode::FolderPerProfile => {
-                                        copy_screenshots(
-                                            context,
-                                            screenshots_folder,
-                                            PathBuf::from(&state.screenshot_folder)
-                                                .join(&profile.title),
-                                            profile.last_played.unwrap(),
-                                        )
-                                        .unwrap();
-                                    }
-                                    _ => {}
                                 }
                                 sort_profiles(state);
                                 *terminal = ratatui::init();
@@ -821,26 +832,33 @@ fn handle_main_screen_event(
                         }
                     }
                     KeyCode::Char('a') => {
-                        state.profiles.push(create_new_profile(state));
-                        state.active_profile_idx = state.profiles.len() - 1;
+                        if k.modifiers.contains(KeyModifiers::ALT) && profiles_count > 0 {
+                            state.screenshot_action =
+                                toggle_screenshot_action(state.screenshot_action);
+                        } else {
+                            state.profiles.push(create_new_profile(state));
+                            state.active_profile_idx = state.profiles.len() - 1;
+                        }
+                    }
+                    KeyCode::Char('g')
+                        if k.modifiers.contains(KeyModifiers::ALT)
+                            && profiles_count > 0
+                            && state.screenshot_action != ScreenshotAction::None =>
+                    {
+                        state.screenshot_mode = toggle_screenshot_mode(state.screenshot_mode);
                     }
                     KeyCode::Char('d') => {
                         state.should_confirm_deletion = true;
                     }
                     KeyCode::Char('s') if profiles_count > 0 => {
-                        if k.modifiers.contains(KeyModifiers::ALT) {
-                            state.screenshot_mode =
-                                toggle_screenshot_storage(state.screenshot_mode);
-                        } else {
-                            cd_to_path_or_home(
-                                active_profile
-                                    .and_then(|p| p.sourceport.as_ref())
-                                    .or(state.last_sourceport_path.as_ref())
-                                    .cloned(),
-                                context,
-                            );
-                            state.active_screen = Screen::SourceportPicker;
-                        }
+                        cd_to_path_or_home(
+                            active_profile
+                                .and_then(|p| p.sourceport.as_ref())
+                                .or(state.last_sourceport_path.as_ref())
+                                .cloned(),
+                            context,
+                        );
+                        state.active_screen = Screen::SourceportPicker;
                     }
                     KeyCode::Char('i') if profiles_count > 0 => {
                         cd_to_path_or_home(
@@ -1182,11 +1200,18 @@ fn toggle_profile_ordering(mode: ProfileSorting) -> ProfileSorting {
     }
 }
 
-fn toggle_screenshot_storage(mode: ScreenshotMode) -> ScreenshotMode {
+fn toggle_screenshot_action(mode: ScreenshotAction) -> ScreenshotAction {
     match mode {
-        ScreenshotMode::Default => ScreenshotMode::SingleFolder,
+        ScreenshotAction::None => ScreenshotAction::Move,
+        ScreenshotAction::Move => ScreenshotAction::Copy,
+        ScreenshotAction::Copy => ScreenshotAction::None,
+    }
+}
+
+fn toggle_screenshot_mode(mode: ScreenshotMode) -> ScreenshotMode {
+    match mode {
+        ScreenshotMode::FolderPerProfile => ScreenshotMode::SingleFolder,
         ScreenshotMode::SingleFolder => ScreenshotMode::FolderPerProfile,
-        ScreenshotMode::FolderPerProfile => ScreenshotMode::Default,
     }
 }
 

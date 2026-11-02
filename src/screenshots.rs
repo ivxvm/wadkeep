@@ -10,12 +10,15 @@ use crate::Context;
 
 const SCREENSHOT_DATE_FORMAT: &str = "%Y_%m_%d__%H_%M_%S__%3f";
 
-// TODO: copy works as currently, move removes original files after copy, none does nothing
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ScreenshotAction {
+    #[default]
+    /// Do nothing
     None,
-    Copy,
+    /// Move screenshots from sourceport folder to user-specified one
     Move,
+    /// Copy screenshots from sourceport folder to user-specified one
+    Copy,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -26,11 +29,9 @@ pub enum ScreenshotBehaviour {
 
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub enum ScreenshotMode {
-    // TODO: remove nonsensical "Default" mode
     #[default]
-    Default,
-    SingleFolder,
     FolderPerProfile,
+    SingleFolder,
 }
 
 pub fn get_screenshot_behaviour(context: &Context, sourceport: &str) -> ScreenshotBehaviour {
@@ -63,6 +64,7 @@ pub fn copy_screenshots(
     source_folder: impl AsRef<Path>,
     target_folder: impl AsRef<Path>,
     from_date: DateTime<Local>,
+    remove_source: bool,
 ) -> std::io::Result<()> {
     fs::create_dir_all(&target_folder)?;
     for screenshot in fs::read_dir(source_folder)? {
@@ -79,11 +81,14 @@ pub fn copy_screenshots(
                         .join(modified.format(SCREENSHOT_DATE_FORMAT).to_string())
                         .with_extension(path.extension().unwrap_or_default());
                     if !fs::exists(&target_path).unwrap_or(false) {
-                        fs::copy(path, &target_path)?;
+                        fs::copy(&path, &target_path)?;
                         fs::File::options()
                             .write(true)
                             .open(&target_path)?
                             .set_modified(modified.into())?;
+                        if remove_source {
+                            fs::remove_file(&path)?;
+                        }
                     }
                 }
             }
