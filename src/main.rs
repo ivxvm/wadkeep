@@ -1,5 +1,6 @@
 use arboard::Clipboard;
 use chrono::prelude::*;
+// TODO: migrate to fern
 use cli_log::warn;
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use crustywad::Wad;
@@ -137,8 +138,10 @@ enum ThemeType {
     Custom,
 }
 
+// TODO: move everything related to screenshots to separate module
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
 enum ScreenshotMode {
+    // TODO: remove nonsensical "Default" mode
     #[default]
     Default,
     SingleFolder,
@@ -221,6 +224,7 @@ fn app() -> std::io::Result<()> {
     }
     let theme = get_theme(state.color_scheme);
     let mut context = Context {
+        // TODO: fix folder highlight color to match theme
         file_explorer: FileExplorerBuilder::build_with_theme(
             ratatui_explorer::Theme::default()
                 .add_default_title()
@@ -512,6 +516,7 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
         wrappers_block.inner(wrappers_area),
     );
 
+    // TODO: use and parse levelstat with supported sourceports
     let stats_block = Block::bordered()
         .border_style(context.theme.block_border)
         .padding(Padding::uniform(1))
@@ -794,7 +799,6 @@ fn handle_main_screen_event(
                                 let screenshots_folder = get_screenshots_folder(
                                     context,
                                     profile.sourceport.as_ref().unwrap(),
-                                    true,
                                 )
                                 .unwrap();
                                 match state.screenshot_mode {
@@ -1356,6 +1360,14 @@ fn get_theme(theme_type: ThemeType) -> Theme {
     }
 }
 
+// TODO: copy works as currently, move removes original files after copy, none does nothing
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+enum ScreenshotAction {
+    None,
+    Copy,
+    Move,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 enum ScreenshotBehaviour {
     Cwd,
@@ -1370,17 +1382,17 @@ fn get_screenshot_behaviour(context: &Context, sourceport: &str) -> ScreenshotBe
     }
 }
 
-fn get_screenshots_folder(
-    context: &Context,
-    sourceport: &str,
-    is_using_umu: bool,
-) -> Option<PathBuf> {
+fn get_screenshots_folder(context: &Context, sourceport: &str) -> Option<PathBuf> {
     match get_screenshot_behaviour(context, sourceport) {
         ScreenshotBehaviour::UZDoom => {
+            // TODO: make this work on Windows, Mac OS
+            // TODO: make this work with Linux native version of UZDoom/GZDoom
             let wineprefix = std::env::var("WINEPREFIX")
                 .map(PathBuf::from)
                 .ok()
                 .or_else(|| dirs::home_dir().map(|p| p.join("Games/umu/umu-default")));
+            // TODO: fix hardcoded path username
+            // TODO: make path work for GZDoom as well
             wineprefix.map(|p| p.join("drive_c/users/ivxvm/Pictures/Screenshots/UZDoom/"))
         }
         ScreenshotBehaviour::Cwd => PathBuf::from(sourceport).parent().map(PathBuf::from),
