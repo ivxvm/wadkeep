@@ -4,16 +4,13 @@ use std::{fs, path::PathBuf};
 /// Environment variable that overrides the log level, e.g. `AVTUI_LOG=debug`.
 const LOG_LEVEL_ENV: &str = "AVTUI_LOG";
 
-/// Directory for log files: `$XDG_STATE_HOME/avtui` (usually `~/.local/state/avtui`) on Linux,
-/// falling back to the local data dir on platforms without a state dir.
 pub fn get_log_dir() -> Option<PathBuf> {
     dirs::state_dir()
         .or_else(dirs::data_local_dir)
         .map(|d| d.join("avtui"))
 }
 
-/// Routes `log` macros (`warn!`, `info!`, ...) to `avtui.log` in the log dir.
-/// Never logs to stdout/stderr, since that would corrupt the TUI.
+/// Never logs to stdout/stderr, which would corrupt the TUI.
 pub fn init_logging() -> Result<PathBuf, String> {
     let level = std::env::var(LOG_LEVEL_ENV)
         .ok()

@@ -1,4 +1,8 @@
-use ratatui::style::{Color, Style};
+use ratatui::{
+    style::{Color, Style, Styled},
+    text::Line,
+    widgets::{Block, Padding},
+};
 use serde::{Deserialize, Serialize};
 
 pub struct Theme {
@@ -77,8 +81,18 @@ pub fn get_theme(theme_type: ThemeType) -> Theme {
 }
 
 pub fn get_file_explorer_theme(theme: &Theme) -> ratatui_explorer::Theme {
+    let header = theme.block_header;
     ratatui_explorer::Theme::default()
-        .add_default_title()
+        .with_block(
+            Block::bordered()
+                .border_style(theme.block_border)
+                .padding(Padding::uniform(1)),
+        )
+        .with_title_top(move |file_explorer| {
+            Line::from(format!(" {} ", file_explorer.cwd().display()).set_style(header))
+        })
+        .with_item_style(theme.profile_secondary)
         .with_highlight_item_style(theme.profile_primary)
         .with_highlight_dir_style(theme.profile_primary)
+        .with_highlight_symbol("> ")
 }

@@ -1,3 +1,4 @@
+pub mod file_browser;
 pub mod file_manager;
 pub mod main_screen;
 pub mod proton_picker;
@@ -26,9 +27,7 @@ pub enum Screen {
     ProtonPicker,
 }
 
-/// Renders a one-line hotkey bar like `Up/Down, J/K, Tab: Navigate    A: Add  D: Delete`.
-/// Each group is a list of `(key, label)` pairs; groups are spread evenly across `area`.
-/// When the full bar doesn't fit, labels are dropped and only keys are shown.
+/// Spreads `(key, label)` groups across `area`; shows only keys when labels don't fit.
 pub fn render_hints(frame: &mut Frame, area: Rect, theme: &Theme, groups: &[&[(&str, &str)]]) {
     let build_lines = |compact: bool| -> Vec<Line> {
         groups

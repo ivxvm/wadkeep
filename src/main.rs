@@ -2,7 +2,7 @@ use arboard::Clipboard;
 use chrono::prelude::*;
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use log::{info, warn};
-use ratatui::{DefaultTerminal, Frame, widgets::FrameExt};
+use ratatui::{DefaultTerminal, Frame};
 use ratatui_explorer::{FileExplorer, FileExplorerBuilder};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ mod theme;
 use helpers::*;
 use logging::*;
 use profile::{Profile, ProfileSorting, WrapperMode};
-use screens::{Screen, file_manager::*, main_screen::*, proton_picker::*};
+use screens::{Screen, file_browser::*, file_manager::*, main_screen::*, proton_picker::*};
 use screenshots::{ScreenshotAction, ScreenshotMode};
 use theme::*;
 
@@ -145,11 +145,11 @@ fn render(state: &State, context: &mut Context, frame: &mut Frame) {
             render_main_screen(state, context, frame);
         }
         Screen::SourceportPicker | Screen::IwadPicker | Screen::ScreenshotFolderPicker => {
-            frame.render_widget_ref(context.file_explorer.widget(), frame.area())
+            render_file_browser_screen(context, frame)
         }
         Screen::FileManager => match state.active_file_manager_screen {
             FileManagerScreen::Main => render_file_manager_screen(state, context, frame),
-            _ => frame.render_widget_ref(context.file_explorer.widget(), frame.area()),
+            _ => render_file_browser_screen(context, frame),
         },
         Screen::ProtonPicker => {
             render_proton_picker_screen(state, context, frame);
