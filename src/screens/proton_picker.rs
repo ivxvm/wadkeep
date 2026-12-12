@@ -1,23 +1,33 @@
 use crossterm::event::{Event, KeyCode, KeyEventKind};
 use ratatui::{
     Frame,
+    layout::{
+        Constraint::{Fill, Length},
+        Layout,
+    },
     style::Stylize,
-    text::Line,
     widgets::{Block, List, ListState},
 };
 use std::{fs, path::PathBuf};
 
-use crate::{Context, State, helpers::wrap_index_offset, screens::Screen};
+use crate::{
+    Context, State,
+    helpers::wrap_index_offset,
+    screens::{Screen, render_hints},
+};
 
 pub fn render_proton_picker_screen(state: &State, context: &Context, frame: &mut Frame) {
-    let instructions = vec![
-        " Up/Down:".blue(),
-        " Prev/Next ".into(),
-        " Enter:".blue(),
-        " Select ".into(),
-        "Q:".blue(),
-        " Quit ".into(),
-    ];
+    let [main_area, hints_area] = Layout::vertical([Fill(1), Length(1)]).areas(frame.area());
+    render_hints(
+        frame,
+        hints_area,
+        &context.theme,
+        &[
+            &[("Up/Down, J/K, Tab", "Navigate")],
+            &[("Enter", "Select")],
+            &[("Q", "Back")],
+        ],
+    );
     let protons_list = List::new(
         context
             .proton_runners
@@ -27,11 +37,9 @@ pub fn render_proton_picker_screen(state: &State, context: &Context, frame: &mut
     )
     .highlight_symbol("> ");
     let mut protons_list_state = ListState::default().with_selected(Some(state.active_proton_idx));
-    let protons_block = Block::bordered()
-        .title(" Protons ")
-        .title_bottom(Line::from(instructions).centered());
-    let protons_inner_area = protons_block.inner(frame.area());
-    frame.render_widget(protons_block, frame.area());
+    let protons_block = Block::bordered().title(" Protons ");
+    let protons_inner_area = protons_block.inner(main_area);
+    frame.render_widget(protons_block, main_area);
     frame.render_stateful_widget(protons_list, protons_inner_area, &mut protons_list_state);
 }
 
@@ -55,7 +63,9 @@ pub fn handle_proton_picker_event(event: &Event, mut state: &mut State, context:
                 state.active_screen = Screen::Main;
             }
             KeyCode::Up | KeyCode::Char('k') => handle_proton_picker_nav(&mut state, context, -1),
-            KeyCode::Down | KeyCode::Char('j') => handle_proton_picker_nav(&mut state, context, 1),
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
+                handle_proton_picker_nav(&mut state, context, 1)
+            }
             _ => {}
         },
         _ => {}

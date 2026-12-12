@@ -148,7 +148,7 @@ fn render(state: &State, context: &mut Context, frame: &mut Frame) {
             frame.render_widget_ref(context.file_explorer.widget(), frame.area())
         }
         Screen::FileManager => match state.active_file_manager_screen {
-            FileManagerScreen::Main => render_file_manager_screen(state, frame),
+            FileManagerScreen::Main => render_file_manager_screen(state, context, frame),
             _ => frame.render_widget_ref(context.file_explorer.widget(), frame.area()),
         },
         Screen::ProtonPicker => {

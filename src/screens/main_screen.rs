@@ -22,8 +22,8 @@ use crate::{
     Context, State,
     helpers::{cd_to_path_or_home, wrap_index_offset},
     profile::{Profile, ProfileSorting, WrapperMode},
-    screens::Screen,
     screens::proton_picker::find_installed_proton_runners,
+    screens::{Screen, render_hints},
     screenshots::*,
     theme::ThemeType,
 };
@@ -45,66 +45,26 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
             hints_area,
         );
     } else {
-        let mut nav_line = Line::from(vec![
-            " Up/Down, J/K, Tab: "
-                .bg(context.theme.hint_bg)
-                .fg(context.theme.hotkey_fg),
-            "Navigate ".bg(context.theme.hint_bg),
-        ]);
-        let mut run_line = Line::from(vec![
-            " R: ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
-            "Run ".bg(context.theme.hint_bg),
-        ]);
-        let mut manage_line = Line::from(vec![
-            " A: ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
-            "Add ".bg(context.theme.hint_bg),
-            " ".into(),
-            " D: ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
-            "Delete ".bg(context.theme.hint_bg),
-        ]);
-        let mut extra_line = Line::from(vec![
-            " /:".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
-            " About ".bg(context.theme.hint_bg),
-            " ".into(),
-            " Q:".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
-            " Quit ".bg(context.theme.hint_bg),
-        ]);
-        let total_width =
-            nav_line.width() + run_line.width() + manage_line.width() + extra_line.width();
-        if total_width as u16 >= frame.area().width {
-            nav_line = Line::from(vec![
-                " Up/Down, J/K, Tab "
-                    .bg(context.theme.hint_bg)
-                    .fg(context.theme.hotkey_fg),
-            ]);
-            run_line = Line::from(vec![
-                " R ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
-            ]);
-            manage_line = Line::from(vec![
-                " A ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
-                " ".into(),
-                " D ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
-            ]);
-            extra_line = Line::from(vec![
-                " / ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
-                " ".into(),
-                " Q ".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
-            ]);
-        }
-        let hints_layout = Layout::horizontal([
-            Length(nav_line.width() as u16),
-            Fill(1),
-            Length(run_line.width() as u16),
-            Fill(1),
-            Length(manage_line.width() as u16),
-            Fill(1),
-            Length(extra_line.width() as u16),
-        ]);
-        let [nav_area, _, run_area, _, manage_area, _, extra_area] = hints_layout.areas(hints_area);
-        frame.render_widget(nav_line, nav_area);
-        frame.render_widget(run_line, run_area);
-        frame.render_widget(manage_line, manage_area);
-        frame.render_widget(extra_line, extra_area);
+        // Profiles can only be reordered with manual sorting
+        let nav_hints: &[(&str, &str)] = if state.profile_ordering == ProfileSorting::Manual {
+            &[
+                ("Up/Down, J/K, Tab", "Navigate"),
+                ("Shift+Navigate", "Reorder"),
+            ]
+        } else {
+            &[("Up/Down, J/K, Tab", "Navigate")]
+        };
+        render_hints(
+            frame,
+            hints_area,
+            &context.theme,
+            &[
+                nav_hints,
+                &[("R", "Run")],
+                &[("A", "Add"), ("D", "Delete")],
+                &[("/", "About"), ("Q", "Quit")],
+            ],
+        );
     }
 
     let main_layout = Layout::horizontal([Fill(1); 2]);
@@ -422,6 +382,13 @@ pub fn handle_main_screen_event(
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
                     KeyCode::Tab => {
                         handle_profile_nav(&mut state, 1);
+                    }
+                    KeyCode::BackTab /* Shift+Tab */ => {
+                        if state.profile_ordering == ProfileSorting::Manual {
+                            handle_profile_swap(&mut state, 1);
+                        } else {
+                            handle_profile_nav(&mut state, 1);
+                        }
                     }
                     KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
                         if k.modifiers.contains(KeyModifiers::SHIFT)

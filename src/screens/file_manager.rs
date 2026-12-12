@@ -1,8 +1,10 @@
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::{
     Frame,
-    style::Stylize,
-    text::Line,
+    layout::{
+        Constraint::{Fill, Length},
+        Layout,
+    },
     widgets::{Block, List, ListState},
 };
 use serde::{Deserialize, Serialize};
@@ -12,7 +14,7 @@ use crate::{
     helpers::{
         cd_to_path_or_home, jump_to_letter, jump_to_next_file, try_open_folder, wrap_index_offset,
     },
-    screens::Screen,
+    screens::{Screen, render_hints},
 };
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -23,27 +25,27 @@ pub enum FileManagerScreen {
     ModifyFile,
 }
 
-pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
-    let files_instructions = vec![
-        " Up/Down:".blue(),
-        " Prev/Next ".into(),
-        "A:".blue(),
-        " Add ".into(),
-        "D: ".blue(),
-        " Delete ".into(),
-        "E:".blue().into(),
-        " Edit ".into(),
-        "Q:".blue(),
-        " Quit ".into(),
-    ];
-    let files_block = Block::bordered()
-        .title(" Files ")
-        .title_bottom(Line::from(files_instructions).centered());
-    let files_inner_area = files_block.inner(frame.area());
+pub fn render_file_manager_screen(state: &State, context: &Context, frame: &mut Frame) {
+    let [main_area, hints_area] = Layout::vertical([Fill(1), Length(1)]).areas(frame.area());
+    render_hints(
+        frame,
+        hints_area,
+        &context.theme,
+        &[
+            &[
+                ("Up/Down, J/K, Tab", "Navigate"),
+                ("Shift+Navigate", "Reorder"),
+            ],
+            &[("A", "Add"), ("E", "Edit"), ("D", "Delete")],
+            &[("Q", "Back")],
+        ],
+    );
+    let files_block = Block::bordered().title(" Files ");
+    let files_inner_area = files_block.inner(main_area);
     let active_profile = &state.profiles[state.active_profile_idx];
     let files_list = List::new(active_profile.files.clone()).highlight_symbol("> ");
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
-    frame.render_widget(files_block, frame.area());
+    frame.render_widget(files_block, main_area);
     frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);
 }
 
@@ -64,6 +66,9 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State, context: 
                 }
                 KeyCode::Tab => {
                     handle_file_manager_nav(&mut state, 1);
+                }
+                KeyCode::BackTab /* Shift+Tab */ => {
+                    handle_file_manager_swap(&mut state, 1);
                 }
                 KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
                     if k.modifiers.contains(KeyModifiers::SHIFT) {
