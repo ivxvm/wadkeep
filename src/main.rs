@@ -172,7 +172,10 @@ fn handle_event(
                 && k.kind == KeyEventKind::Press
             {
                 match k.code {
-                    KeyCode::Esc => {
+                    KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
+                        jump_to_letter(&mut context.file_explorer, c);
+                    }
+                    KeyCode::Esc | KeyCode::Char('q') => {
                         state.active_screen = Screen::Main;
                     }
                     KeyCode::Enter => {
@@ -197,9 +200,6 @@ fn handle_event(
                             }
                             state.active_screen = Screen::Main;
                         }
-                    }
-                    KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
-                        jump_to_letter(&mut context.file_explorer, c);
                     }
                     KeyCode::Tab => {
                         jump_to_next_file(&mut context.file_explorer);

@@ -62,7 +62,7 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
                 nav_hints,
                 &[("R", "Run")],
                 &[("A", "Add"), ("D", "Delete")],
-                &[("/", "About"), ("Q", "Quit")],
+                &[("/", "About"), ("Esc, Q", "Quit")],
             ],
         );
     }

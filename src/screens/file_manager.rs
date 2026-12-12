@@ -38,7 +38,7 @@ pub fn render_file_manager_screen(state: &State, context: &Context, frame: &mut 
                 ("Shift+Navigate", "Reorder"),
             ],
             &[("A", "Add"), ("E", "Edit"), ("D", "Delete")],
-            &[("Q", "Back")],
+            &[("Esc, Q", "Back")],
         ],
     );
     let files_block = Block::bordered()
@@ -110,6 +110,9 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State, context: 
                 _ => {}
             },
             FileManagerScreen::AddFile => match k.code {
+                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
+                    jump_to_letter(&mut context.file_explorer, c);
+                }
                 KeyCode::Esc | KeyCode::Char('q') => {
                     state.active_file_manager_screen = FileManagerScreen::Main
                 }
@@ -121,15 +124,15 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State, context: 
                         state.active_file_manager_screen = FileManagerScreen::Main;
                     }
                 }
-                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
-                    jump_to_letter(&mut context.file_explorer, c);
-                }
                 KeyCode::Tab => {
                     jump_to_next_file(&mut context.file_explorer);
                 }
                 _ => context.file_explorer.handle(event).unwrap(),
             },
             FileManagerScreen::ModifyFile => match k.code {
+                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
+                    jump_to_letter(&mut context.file_explorer, c);
+                }
                 KeyCode::Esc | KeyCode::Char('q') => {
                     state.active_file_manager_screen = FileManagerScreen::Main
                 }
@@ -142,9 +145,6 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State, context: 
                 }
                 KeyCode::Tab => {
                     jump_to_next_file(&mut context.file_explorer);
-                }
-                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
-                    jump_to_letter(&mut context.file_explorer, c);
                 }
                 _ => context.file_explorer.handle(event).unwrap(),
             },

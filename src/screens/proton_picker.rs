@@ -25,7 +25,7 @@ pub fn render_proton_picker_screen(state: &State, context: &Context, frame: &mut
         &[
             &[("Up/Down, J/K, Tab", "Navigate")],
             &[("Enter", "Select")],
-            &[("Q", "Back")],
+            &[("Esc, Q", "Back")],
         ],
     );
     let protons_list = List::new(

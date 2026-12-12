@@ -20,7 +20,7 @@ pub fn render_file_browser_screen(context: &Context, frame: &mut Frame) {
             &[("Up/Down, J/K, Tab", "Navigate"), ("Alt+Letter", "Jump")],
             &[("Left, H", "Parent Dir"), ("Right, L", "Open Dir")],
             &[("Enter", "Select")],
-            &[("Ctrl+H", "Toggle Hidden"), ("Esc", "Back")],
+            &[("Ctrl+H", "Toggle Hidden"), ("Esc, Q", "Back")],
         ],
     );
 }
