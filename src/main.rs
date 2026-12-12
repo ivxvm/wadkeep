@@ -1,9 +1,8 @@
 use arboard::Clipboard;
 use chrono::prelude::*;
-// TODO: migrate to fern
-use cli_log::warn;
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use crustywad::Wad;
+use log::{info, warn};
 use ratatui::{
     DefaultTerminal, Frame,
     layout::{
@@ -27,9 +26,11 @@ use std::{
 };
 
 mod file_manager;
+mod logging;
 mod proton_picker;
 mod screenshots;
 use file_manager::*;
+use logging::*;
 use proton_picker::*;
 use screenshots::*;
 
@@ -179,7 +180,11 @@ struct Context {
 }
 
 fn main() -> color_eyre::Result<()> {
-    cli_log::init_cli_log!();
+    // Printed before the TUI starts, so stderr is still safe to use here
+    match init_logging() {
+        Ok(_) => info!("Starting avtui v{}", env!("CARGO_PKG_VERSION")),
+        Err(e) => eprintln!("Logging disabled: {e}"),
+    }
     color_eyre::install()?;
     app()?;
     Ok(())
@@ -239,6 +244,7 @@ fn app() -> std::io::Result<()> {
         );
         confy::store("avtui", None, &state).unwrap();
         if state.should_exit {
+            info!("Exiting avtui");
             ratatui::restore();
             break Ok(());
         }
@@ -733,11 +739,24 @@ fn handle_main_screen_event(
                     KeyCode::Char('r') => {
                         if let Some(profile) = active_profile {
                             if let Some(cmd) = &mut context.commandline {
+                                info!("Launching profile \"{}\": {:?}", profile.title, cmd);
                                 let now = Instant::now();
                                 profile.last_played = Some(Local::now());
                                 ratatui::restore();
-                                cmd.spawn().unwrap().wait().unwrap();
+                                let status = cmd.spawn().unwrap().wait().unwrap();
                                 profile.last_session_playtime = now.elapsed();
+                                let playtime = format_playtime(profile.last_session_playtime);
+                                if status.success() {
+                                    info!(
+                                        "Profile \"{}\" exited after {}",
+                                        profile.title, playtime
+                                    );
+                                } else {
+                                    warn!(
+                                        "Profile \"{}\" exited after {} with {}",
+                                        profile.title, playtime, status
+                                    );
+                                }
                                 profile.total_playtime =
                                     profile.total_playtime.add(profile.last_session_playtime);
                                 if state.screenshot_action != ScreenshotAction::None {
