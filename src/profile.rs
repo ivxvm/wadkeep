@@ -33,6 +33,7 @@ pub struct Profile {
     pub mangohud_mode: Option<WrapperMode>,
     pub primerun_mode: Option<WrapperMode>,
     pub umu_protonpath: Option<String>,
+    pub extra_args: Option<String>,
     #[serde(skip)]
     pub primary_file: Option<String>,
     #[serde(skip)]
@@ -54,6 +55,33 @@ impl Profile {
         self.primary_wad = wad;
         self.is_initialized = true;
     }
+
+    pub fn extra_args_list(&self) -> Vec<String> {
+        self.extra_args
+            .as_deref()
+            .map(split_args)
+            .unwrap_or_default()
+    }
+
+    pub fn set_extra_args(&mut self, input: &str) {
+        let input = match shlex::split(input) {
+            Some(_) => input.to_string(),
+            // Close an unbalanced quote rather than falling back to whitespace splitting
+            None => format!("{input}\""),
+        };
+        let args = split_args(&input);
+        self.extra_args = (!args.is_empty()).then(|| {
+            args.iter()
+                .map(|a| format!("{:?}", a))
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+    }
+}
+
+/// Splits shell-style, falling back to whitespace splitting on unbalanced quotes.
+fn split_args(input: &str) -> Vec<String> {
+    shlex::split(input).unwrap_or_else(|| input.split_whitespace().map(String::from).collect())
 }
 
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]

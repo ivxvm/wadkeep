@@ -18,12 +18,14 @@ mod profile;
 mod screens;
 mod screenshots;
 mod theme;
+mod widgets;
 use helpers::*;
 use logging::*;
 use profile::{Profile, ProfileSorting, WrapperMode};
 use screens::{Screen, file_browser::*, file_manager::*, main_screen::*, proton_picker::*};
 use screenshots::{ScreenshotAction, ScreenshotMode};
 use theme::*;
+use widgets::text_input::TextInput;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -40,6 +42,8 @@ struct State {
     active_file_manager_screen: FileManagerScreen,
     #[serde(skip)]
     should_exit: bool,
+    #[serde(skip)]
+    extra_args_input: Option<TextInput>,
     #[serde(skip)]
     should_confirm_deletion: bool,
     #[serde(skip)]
@@ -215,6 +219,12 @@ fn handle_event(
 
 fn build_cmd(state: &State) -> Option<Command> {
     let active_profile = state.profiles.get(state.active_profile_idx)?;
+    let mut cmd = build_base_cmd(active_profile)?;
+    cmd.args(active_profile.extra_args_list());
+    Some(cmd)
+}
+
+fn build_base_cmd(active_profile: &Profile) -> Option<Command> {
     let sourceport = active_profile.sourceport.as_ref()?;
     let iwad = active_profile.iwad.as_ref()?;
     let mut argv: Vec<&str> = Vec::new();

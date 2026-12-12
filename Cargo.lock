@@ -114,6 +114,7 @@ dependencies = [
  "ratatui-explorer",
  "regex",
  "serde",
+ "shlex",
 ]
 
 [[package]]

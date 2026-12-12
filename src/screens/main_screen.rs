@@ -9,7 +9,7 @@ use ratatui::{
     },
     style::{Styled, Stylize},
     text::{Line, Text},
-    widgets::{Block, List, ListState, Padding, Paragraph, Wrap},
+    widgets::{Block, List, ListState, Padding},
 };
 use std::{
     fs,
@@ -19,13 +19,14 @@ use std::{
 };
 
 use crate::{
-    Context, State,
+    Context, State, build_base_cmd,
     helpers::{cd_to_path_or_home, wrap_index_offset},
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::proton_picker::find_installed_proton_runners,
     screens::{Screen, render_hints},
     screenshots::*,
     theme::ThemeType,
+    widgets::text_input::{TextInput, TextInputAction, render_wrapped},
 };
 
 const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
@@ -34,7 +35,18 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
     let toplevel_layout = Layout::vertical([Fill(1), Length(1)]);
     let [main_area, hints_area] = toplevel_layout.areas(frame.area());
 
-    if state.should_confirm_deletion {
+    if state.extra_args_input.is_some() {
+        render_hints(
+            frame,
+            hints_area,
+            &context.theme,
+            &[
+                &[("Left/Right, Home/End", "Move Cursor")],
+                &[("Enter", "Save")],
+                &[("Esc", "Cancel")],
+            ],
+        );
+    } else if state.should_confirm_deletion {
         frame.render_widget(
             Line::from(vec![
                 " Press ".bg(context.theme.hint_bg),
@@ -274,32 +286,44 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
         ]),
         stats_block.inner(stats_area),
     );
-    let commandline_paragraph = Paragraph::new(
-        context
-            .commandline
-            .as_ref()
-            .map(|c| format!("{:?}", c))
-            .unwrap_or_default()
-            .set_style(context.theme.commandline_preview),
-    )
-    .block(
-        Block::bordered()
-            .border_style(context.theme.block_border)
-            .padding(Padding::uniform(1))
-            .title(Line::from(vec![
-                " Commandline ".set_style(context.theme.block_header),
-            ]))
-            .title_bottom(
-                Line::from(if state.just_copied_commandline {
-                    vec![" Copied! ".set_style(context.theme.option_primary)]
-                } else {
-                    vec![" C: ".set_style(context.theme.hotkey_fg), "Copy ".into()]
-                })
-                .right_aligned(),
-            ),
-    )
-    .wrap(Wrap { trim: true });
-    frame.render_widget(commandline_paragraph, commandline_area);
+    let mut commandline_hints = vec![" E: ".set_style(context.theme.hotkey_fg), "Extra ".into()];
+    if state.just_copied_commandline {
+        commandline_hints.push(" Copied! ".set_style(context.theme.option_primary));
+    } else {
+        commandline_hints.extend([" C: ".set_style(context.theme.hotkey_fg), "Copy ".into()]);
+    }
+    let commandline_block = Block::bordered()
+        .border_style(context.theme.block_border)
+        .padding(Padding::uniform(1))
+        .title(Line::from(vec![
+            " Commandline ".set_style(context.theme.block_header),
+        ]))
+        .title_bottom(Line::from(commandline_hints).right_aligned());
+    let commandline_inner_area = commandline_block.inner(commandline_area);
+    frame.render_widget(commandline_block, commandline_area);
+    let base_commandline = active_profile
+        .and_then(build_base_cmd)
+        .map(|c| format!("{:?}", c))
+        .unwrap_or_default();
+    let extra_args = active_profile.and_then(|p| p.extra_args.as_deref());
+    let separator = if base_commandline.is_empty() { "" } else { " " };
+    let base_style = context.theme.commandline_preview;
+    let extra_style = context.theme.option_primary;
+    match &state.extra_args_input {
+        Some(input) => input.render_after(
+            frame,
+            commandline_inner_area,
+            &[(&base_commandline, base_style), (separator, base_style)],
+            extra_style,
+        ),
+        None => {
+            let mut segments = vec![(base_commandline.as_str(), base_style)];
+            if let Some(extra_args) = extra_args {
+                segments.extend([(separator, base_style), (extra_args, extra_style)]);
+            }
+            render_wrapped(frame, commandline_inner_area, &segments, None);
+        }
+    }
 
     let options_block = Block::bordered()
         .border_style(context.theme.block_border)
@@ -362,7 +386,18 @@ pub fn handle_main_screen_event(
 ) {
     match event {
         Event::Key(k) if k.kind == KeyEventKind::Press => {
-            if state.should_confirm_deletion {
+            if let Some(input) = state.extra_args_input.as_mut() {
+                match input.handle_key(k) {
+                    TextInputAction::Submit => {
+                        if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
+                            profile.set_extra_args(input.value());
+                        }
+                        state.extra_args_input = None;
+                    }
+                    TextInputAction::Cancel => state.extra_args_input = None,
+                    TextInputAction::None => {}
+                }
+            } else if state.should_confirm_deletion {
                 match k.code {
                     KeyCode::Char('d') => {
                         state.profiles.remove(state.active_profile_idx);
@@ -529,6 +564,12 @@ pub fn handle_main_screen_event(
                                 .map_or(0, |(i, _)| i);
                         }
                         state.active_screen = Screen::ProtonPicker;
+                    }
+                    KeyCode::Char('e') if profiles_count > 0 => {
+                        if let Some(profile) = &active_profile {
+                            let extra_args = profile.extra_args.clone().unwrap_or_default();
+                            state.extra_args_input = Some(TextInput::new(extra_args));
+                        }
                     }
                     KeyCode::Char('c') if profiles_count > 0 => {
                         if k.modifiers.contains(KeyModifiers::ALT) {
