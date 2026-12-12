@@ -5,7 +5,8 @@ use ratatui::{
         Constraint::{Fill, Length},
         Layout,
     },
-    widgets::{Block, List, ListState},
+    style::Styled,
+    widgets::{Block, List, ListState, Padding},
 };
 use serde::{Deserialize, Serialize};
 
@@ -40,10 +41,16 @@ pub fn render_file_manager_screen(state: &State, context: &Context, frame: &mut 
             &[("Q", "Back")],
         ],
     );
-    let files_block = Block::bordered().title(" Files ");
+    let files_block = Block::bordered()
+        .border_style(context.theme.block_border)
+        .padding(Padding::uniform(1))
+        .title(" Files ".set_style(context.theme.block_header));
     let files_inner_area = files_block.inner(main_area);
     let active_profile = &state.profiles[state.active_profile_idx];
-    let files_list = List::new(active_profile.files.clone()).highlight_symbol("> ");
+    let files_list = List::new(active_profile.files.clone())
+        .style(context.theme.profile_secondary)
+        .highlight_style(context.theme.profile_primary)
+        .highlight_symbol("> ");
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
     frame.render_widget(files_block, main_area);
     frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);

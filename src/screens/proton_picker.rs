@@ -5,8 +5,8 @@ use ratatui::{
         Constraint::{Fill, Length},
         Layout,
     },
-    style::Stylize,
-    widgets::{Block, List, ListState},
+    style::{Styled, Stylize},
+    widgets::{Block, List, ListState, Padding},
 };
 use std::{fs, path::PathBuf};
 
@@ -35,9 +35,13 @@ pub fn render_proton_picker_screen(state: &State, context: &Context, frame: &mut
             .filter_map(|p| p.file_stem().and_then(|f| f.to_str().map(|s| s.green())))
             .chain(std::iter::once("None".red())),
     )
+    .highlight_style(context.theme.profile_primary)
     .highlight_symbol("> ");
     let mut protons_list_state = ListState::default().with_selected(Some(state.active_proton_idx));
-    let protons_block = Block::bordered().title(" Protons ");
+    let protons_block = Block::bordered()
+        .border_style(context.theme.block_border)
+        .padding(Padding::uniform(1))
+        .title(" Protons ".set_style(context.theme.block_header));
     let protons_inner_area = protons_block.inner(main_area);
     frame.render_widget(protons_block, main_area);
     frame.render_stateful_widget(protons_list, protons_inner_area, &mut protons_list_state);
