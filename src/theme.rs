@@ -1,0 +1,84 @@
+use ratatui::style::{Color, Style};
+use serde::{Deserialize, Serialize};
+
+pub struct Theme {
+    pub block_border: Style,
+    pub block_header: Style,
+    pub hint_bg: Color,
+    pub hotkey_fg: Color,
+    pub profile_primary: Style,
+    pub profile_secondary: Style,
+    pub sourceport: Style,
+    pub file_primary: Style,
+    pub file_secondary: Style,
+    pub file_error: Style,
+    pub wrapper_on: Style,
+    pub wrapper_off: Style,
+    pub proton_version: Style,
+    pub option_primary: Style,
+    pub option_secondary: Style,
+    pub stat_primary: Style,
+    pub stat_secondary: Style,
+    pub commandline_preview: Style,
+}
+
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub enum ThemeType {
+    #[default]
+    Native,
+    Alternative,
+    BlackAndWhite,
+    Custom,
+}
+
+pub fn get_theme(theme_type: ThemeType) -> Theme {
+    match theme_type {
+        ThemeType::BlackAndWhite => Theme {
+            block_border: Color::White.into(),
+            block_header: Style::default().white(),
+            hint_bg: Color::Reset.into(),
+            hotkey_fg: Color::White.into(),
+            profile_primary: Color::White.into(),
+            profile_secondary: Color::White.into(),
+            sourceport: Color::White.into(),
+            file_primary: Color::White.into(),
+            file_secondary: Color::White.into(),
+            file_error: Color::White.into(),
+            wrapper_on: Color::White.into(),
+            wrapper_off: Color::White.into(),
+            proton_version: Color::White.into(),
+            option_primary: Color::White.into(),
+            option_secondary: Color::White.into(),
+            stat_primary: Color::White.into(),
+            stat_secondary: Color::White.into(),
+            commandline_preview: Color::White.into(),
+        },
+        _ => Theme {
+            block_border: Color::White.into(),
+            block_header: Style::default().white(),
+            hint_bg: Color::Black,
+            hotkey_fg: Color::Yellow,
+            profile_primary: Style::default().bg(Color::Black).fg(Color::Reset),
+            profile_secondary: Color::White.into(),
+            sourceport: Color::Magenta.into(),
+            file_primary: Style::default().fg(Color::Blue),
+            file_secondary: Style::default().fg(Color::Green),
+            file_error: Style::default().fg(Color::Red),
+            wrapper_on: Color::Green.into(),
+            wrapper_off: Color::Red.into(),
+            proton_version: Color::Magenta.into(),
+            stat_primary: Color::Blue.into(),
+            stat_secondary: Color::Green.into(),
+            commandline_preview: Color::DarkGray.into(),
+            option_primary: Color::Green.into(),
+            option_secondary: Color::Cyan.into(),
+        },
+    }
+}
+
+pub fn get_file_explorer_theme(theme: &Theme) -> ratatui_explorer::Theme {
+    ratatui_explorer::Theme::default()
+        .add_default_title()
+        .with_highlight_item_style(theme.profile_primary)
+        .with_highlight_dir_style(theme.profile_primary)
+}

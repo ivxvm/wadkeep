@@ -7,7 +7,7 @@ use ratatui::{
 };
 use std::{fs, path::PathBuf};
 
-use crate::{Context, Screen, State, wrap_index_offset};
+use crate::{Context, State, helpers::wrap_index_offset, screens::Screen};
 
 pub fn render_proton_picker_screen(state: &State, context: &Context, frame: &mut Frame) {
     let instructions = vec![

@@ -8,8 +8,11 @@ use ratatui::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Context, Screen, State, cd_to_path_or_home, jump_to_letter, jump_to_next_file, try_open_folder,
-    wrap_index_offset,
+    Context, State,
+    helpers::{
+        cd_to_path_or_home, jump_to_letter, jump_to_next_file, try_open_folder, wrap_index_offset,
+    },
+    screens::Screen,
 };
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -77,7 +80,7 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State, context: 
                     };
                 }
                 KeyCode::Char('a') => {
-                    cd_to_path_or_home(active_file, context);
+                    cd_to_path_or_home(&mut context.file_explorer, active_file);
                     state.active_file_manager_screen = FileManagerScreen::AddFile;
                 }
                 KeyCode::Char('d') => {
@@ -89,7 +92,7 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State, context: 
                     }
                 }
                 KeyCode::Char('e') => {
-                    cd_to_path_or_home(active_file, context);
+                    cd_to_path_or_home(&mut context.file_explorer, active_file);
                     state.active_file_manager_screen = FileManagerScreen::ModifyFile
                 }
                 _ => {}
