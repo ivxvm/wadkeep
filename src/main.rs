@@ -224,6 +224,15 @@ fn build_cmd(state: &State) -> Option<Command> {
     Some(cmd)
 }
 
+/// DeHackEd (.deh, .bex) and Heretic HHE (.hhe) patches load via `-deh`; ports treat
+/// everything passed to `-file` as a PWAD.
+fn is_dehacked_patch(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["deh", "bex", "hhe"].contains(&e.to_ascii_lowercase().as_str()))
+}
+
 fn build_base_cmd(active_profile: &Profile) -> Option<Command> {
     let sourceport = active_profile.sourceport.as_ref()?;
     let iwad = active_profile.iwad.as_ref()?;
@@ -240,8 +249,19 @@ fn build_base_cmd(active_profile: &Profile) -> Option<Command> {
     argv.push(sourceport.as_str());
     argv.push("-iwad");
     argv.push(iwad.as_str());
-    argv.push("-file");
-    argv.extend(active_profile.files.iter().map(String::as_str));
+    let (patches, pwads): (Vec<&str>, Vec<&str>) = active_profile
+        .files
+        .iter()
+        .map(String::as_str)
+        .partition(|f| is_dehacked_patch(f));
+    if !pwads.is_empty() {
+        argv.push("-file");
+        argv.extend(pwads);
+    }
+    if !patches.is_empty() {
+        argv.push("-deh");
+        argv.extend(patches);
+    }
     let mut cmd = Command::new(argv[0]);
     cmd.current_dir(
         active_profile
