@@ -212,12 +212,7 @@ fn app() -> std::io::Result<()> {
     }
     let theme = get_theme(state.color_scheme);
     let mut context = Context {
-        // TODO: fix folder highlight color to match theme
-        file_explorer: FileExplorerBuilder::build_with_theme(
-            ratatui_explorer::Theme::default()
-                .add_default_title()
-                .with_highlight_item_style(theme.profile_primary),
-        )?,
+        file_explorer: FileExplorerBuilder::build_with_theme(get_file_explorer_theme(&theme))?,
         clipboard: Clipboard::new().unwrap(),
         commandline: None,
         proton_runners: Vec::new(),
@@ -231,6 +226,9 @@ fn app() -> std::io::Result<()> {
     loop {
         context.commandline = build_cmd(&state);
         context.theme = get_theme(state.color_scheme);
+        context
+            .file_explorer
+            .set_theme(get_file_explorer_theme(&context.theme));
         terminal.draw(|frame| render(&state, &mut context, frame))?;
         state.just_copied_commandline = false;
         handle_event(
@@ -1148,4 +1146,11 @@ fn get_theme(theme_type: ThemeType) -> Theme {
             option_secondary: Color::Cyan.into(),
         },
     }
+}
+
+fn get_file_explorer_theme(theme: &Theme) -> ratatui_explorer::Theme {
+    ratatui_explorer::Theme::default()
+        .add_default_title()
+        .with_highlight_item_style(theme.profile_primary)
+        .with_highlight_dir_style(theme.profile_primary)
 }
