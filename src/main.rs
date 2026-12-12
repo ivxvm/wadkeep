@@ -938,7 +938,7 @@ fn cd_to_path_or_home(path: Option<String>, context: &mut Context) {
 }
 
 fn find_primary_game_file(paths: &[String]) -> (Option<String>, Option<Wad>) {
-    let re = Regex::new(r"^MAP\d\d$").unwrap();
+    let re = Regex::new(r"^(MAP\d\d|E\dM\d)$").unwrap();
     for path in paths {
         let p = Path::new(&path);
         if let (Some(ext), Some(name)) = (p.extension(), p.file_stem()) {
