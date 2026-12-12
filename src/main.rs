@@ -26,8 +26,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod file_manager;
 mod proton_picker;
 mod screenshots;
+use file_manager::*;
 use proton_picker::*;
 use screenshots::*;
 
@@ -115,14 +117,6 @@ enum Screen {
     FileManager,
     ScreenshotFolderPicker,
     ProtonPicker,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
-enum FileManagerScreen {
-    #[default]
-    Main,
-    AddFile,
-    ModifyFile,
 }
 
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -635,30 +629,6 @@ fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
     );
 }
 
-fn render_file_manager_screen(state: &State, frame: &mut Frame) {
-    let files_instructions = vec![
-        " Up/Down:".blue(),
-        " Prev/Next ".into(),
-        "A:".blue(),
-        " Add ".into(),
-        "D: ".blue(),
-        " Delete ".into(),
-        "E:".blue().into(),
-        " Edit ".into(),
-        "Q:".blue(),
-        " Quit ".into(),
-    ];
-    let files_block = Block::bordered()
-        .title(" Files ")
-        .title_bottom(Line::from(files_instructions).centered());
-    let files_inner_area = files_block.inner(frame.area());
-    let active_profile = &state.profiles[state.active_profile_idx];
-    let files_list = List::new(active_profile.files.clone()).highlight_symbol("> ");
-    let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
-    frame.render_widget(files_block, frame.area());
-    frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);
-}
-
 fn handle_event(
     event: &Event,
     mut state: &mut State,
@@ -903,100 +873,6 @@ fn handle_main_screen_event(
     }
 }
 
-fn handle_file_manager_event(event: &Event, mut state: &mut State, context: &mut Context) {
-    let path = context.file_explorer.current().path.display().to_string();
-    let active_profile = &mut state.profiles[state.active_profile_idx];
-    let active_file = active_profile
-        .files
-        .get(state.active_file_idx)
-        .cloned()
-        .or_else(|| state.last_file_path.clone());
-    match event {
-        Event::Key(k) if k.kind == KeyEventKind::Press => match state.active_file_manager_screen {
-            FileManagerScreen::Main => match k.code {
-                KeyCode::Char('q') | KeyCode::Esc | KeyCode::Enter => {
-                    active_profile.invalidate();
-                    state.active_screen = Screen::Main;
-                }
-                KeyCode::Tab => {
-                    handle_file_manager_nav(&mut state, 1);
-                }
-                KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
-                    if k.modifiers.contains(KeyModifiers::SHIFT) {
-                        handle_file_manager_swap(&mut state, -1);
-                    } else {
-                        handle_file_manager_nav(&mut state, -1);
-                    };
-                }
-                KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
-                    if k.modifiers.contains(KeyModifiers::SHIFT) {
-                        handle_file_manager_swap(&mut state, 1);
-                    } else {
-                        handle_file_manager_nav(&mut state, 1);
-                    };
-                }
-                KeyCode::Char('a') => {
-                    cd_to_path_or_home(active_file, context);
-                    state.active_file_manager_screen = FileManagerScreen::AddFile;
-                }
-                KeyCode::Char('d') => {
-                    active_profile.files.remove(state.active_file_idx);
-                    if state.active_file_idx == active_profile.files.len()
-                        && state.active_file_idx > 0
-                    {
-                        state.active_file_idx -= 1;
-                    }
-                }
-                KeyCode::Char('e') => {
-                    cd_to_path_or_home(active_file, context);
-                    state.active_file_manager_screen = FileManagerScreen::ModifyFile
-                }
-                _ => {}
-            },
-            FileManagerScreen::AddFile => match k.code {
-                KeyCode::Esc | KeyCode::Char('q') => {
-                    state.active_file_manager_screen = FileManagerScreen::Main
-                }
-                KeyCode::Enter => {
-                    if !try_open_folder(&mut context.file_explorer) {
-                        active_profile.files.push(path.clone());
-                        state.active_file_idx = active_profile.files.len() - 1;
-                        state.last_file_path = Some(path);
-                        state.active_file_manager_screen = FileManagerScreen::Main;
-                    }
-                }
-                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
-                    jump_to_letter(&mut context.file_explorer, c);
-                }
-                KeyCode::Tab => {
-                    jump_to_next_file(&mut context.file_explorer);
-                }
-                _ => context.file_explorer.handle(event).unwrap(),
-            },
-            FileManagerScreen::ModifyFile => match k.code {
-                KeyCode::Esc | KeyCode::Char('q') => {
-                    state.active_file_manager_screen = FileManagerScreen::Main
-                }
-                KeyCode::Enter => {
-                    if !try_open_folder(&mut context.file_explorer) {
-                        active_profile.files[state.active_file_idx] = path.clone();
-                        state.last_file_path = Some(path);
-                        state.active_file_manager_screen = FileManagerScreen::Main;
-                    }
-                }
-                KeyCode::Tab => {
-                    jump_to_next_file(&mut context.file_explorer);
-                }
-                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
-                    jump_to_letter(&mut context.file_explorer, c);
-                }
-                _ => context.file_explorer.handle(event).unwrap(),
-            },
-        },
-        _ => {}
-    }
-}
-
 fn wrap_index_offset(index: usize, offset: i32, total: usize) -> usize {
     let new_idx = (index as i32) + offset;
     if new_idx < 0 {
@@ -1021,19 +897,6 @@ fn handle_profile_swap(state: &mut State, offset: i32) {
     let new_idx = wrap_index_offset(state.active_profile_idx, offset, state.profiles.len());
     state.profiles.swap(state.active_profile_idx, new_idx);
     state.active_profile_idx = new_idx;
-}
-
-fn handle_file_manager_nav(state: &mut State, offset: i32) {
-    let active_profile = &state.profiles[state.active_profile_idx];
-    state.active_file_idx =
-        wrap_index_offset(state.active_file_idx, offset, active_profile.files.len());
-}
-
-fn handle_file_manager_swap(state: &mut State, offset: i32) {
-    let active_profile = &mut state.profiles[state.active_profile_idx];
-    let new_idx = wrap_index_offset(state.active_file_idx, offset, active_profile.files.len());
-    active_profile.files.swap(state.active_file_idx, new_idx);
-    state.active_file_idx = new_idx;
 }
 
 fn create_new_profile(state: &State) -> Profile {
