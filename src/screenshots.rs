@@ -67,7 +67,7 @@ pub fn copy_screenshots(
     from_date: DateTime<Local>,
     remove_source: bool,
 ) -> std::io::Result<()> {
-    fs::create_dir_all(&target_folder)?;
+    let mut target_folder_initialized = false;
     for screenshot in fs::read_dir(source_folder)? {
         if let Ok(screenshot) = screenshot {
             let path = screenshot.path();
@@ -79,6 +79,10 @@ pub fn copy_screenshots(
                         .join(modified.format(SCREENSHOT_DATE_FORMAT).to_string())
                         .with_extension(path.extension().unwrap_or_default());
                     if !fs::exists(&target_path).unwrap_or(false) {
+                        if !target_folder_initialized {
+                            fs::create_dir_all(&target_folder)?;
+                            target_folder_initialized = true;
+                        }
                         fs::copy(&path, &target_path)?;
                         fs::File::options()
                             .write(true)
