@@ -5,7 +5,7 @@ use ratatui::{
     DefaultTerminal, Frame,
     layout::{
         Constraint::{Fill, Length},
-        Layout,
+        Layout, Rect,
     },
     style::{Styled, Stylize},
     text::{Line, Text},
@@ -35,7 +35,7 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
     let toplevel_layout = Layout::vertical([Fill(1), Length(1)]);
     let [main_area, hints_area] = toplevel_layout.areas(frame.area());
 
-    if state.extra_args_input.is_some() {
+    if state.extra_args_input.is_some() || state.title_input.is_some() {
         render_hints(
             frame,
             hints_area,
@@ -73,7 +73,7 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
             &[
                 nav_hints,
                 &[("R", "Run")],
-                &[("A", "Add"), ("D", "Delete")],
+                &[("A", "Add"), ("D", "Delete"), ("N", "Rename")],
                 &[("/", "About"), ("Esc, Q", "Quit")],
             ],
         );
@@ -109,14 +109,36 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
         .padding(Padding::uniform(1))
         .title(" Profile ".set_style(context.theme.block_header));
     let profiles_inner_area = profiles_block.inner(profiles_area);
-    let profiles_list = List::new(state.profiles.iter().map(|p| p.title.clone()))
-        .style(context.theme.profile_secondary)
-        .highlight_style(context.theme.profile_primary)
-        .highlight_symbol("> ");
+    const HIGHLIGHT_SYMBOL: &str = "> ";
+    let profiles_list = List::new(state.profiles.iter().enumerate().map(|(i, p)| {
+        if state.title_input.is_some() && i == state.active_profile_idx {
+            "" // Title input is drawn over it
+        } else {
+            p.display_title()
+        }
+    }))
+    .style(context.theme.profile_secondary)
+    .highlight_style(context.theme.profile_primary)
+    .highlight_symbol(HIGHLIGHT_SYMBOL);
     let mut profiles_list_state =
         ListState::default().with_selected(Some(state.active_profile_idx));
     frame.render_widget(profiles_block, profiles_area);
     frame.render_stateful_widget(profiles_list, profiles_inner_area, &mut profiles_list_state);
+    if let Some(input) = &state.title_input {
+        let row = state
+            .active_profile_idx
+            .saturating_sub(profiles_list_state.offset()) as u16;
+        let symbol_width = HIGHLIGHT_SYMBOL.len() as u16;
+        if row < profiles_inner_area.height && symbol_width < profiles_inner_area.width {
+            let input_area = Rect::new(
+                profiles_inner_area.x + symbol_width,
+                profiles_inner_area.y + row,
+                profiles_inner_area.width - symbol_width,
+                1,
+            );
+            input.render_after(frame, input_area, &[], context.theme.profile_primary);
+        }
+    }
 
     let sourceport_block = Block::bordered()
         .border_style(context.theme.block_border)
@@ -397,6 +419,17 @@ pub fn handle_main_screen_event(
                     TextInputAction::Cancel => state.extra_args_input = None,
                     TextInputAction::None => {}
                 }
+            } else if let Some(input) = state.title_input.as_mut() {
+                match input.handle_key(k) {
+                    TextInputAction::Submit => {
+                        if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
+                            profile.set_title(input.value());
+                        }
+                        state.title_input = None;
+                    }
+                    TextInputAction::Cancel => state.title_input = None,
+                    TextInputAction::None => {}
+                }
             } else if state.should_confirm_deletion {
                 match k.code {
                     KeyCode::Char('d') => {
@@ -446,7 +479,7 @@ pub fn handle_main_screen_event(
                     KeyCode::Char('r') => {
                         if let Some(profile) = active_profile {
                             if let Some(cmd) = &mut context.commandline {
-                                info!("Launching profile \"{}\": {:?}", profile.title, cmd);
+                                info!("Launching profile \"{}\": {:?}", profile.display_title(), cmd);
                                 let now = Instant::now();
                                 profile.last_played = Some(Local::now());
                                 ratatui::restore();
@@ -456,12 +489,12 @@ pub fn handle_main_screen_event(
                                 if status.success() {
                                     info!(
                                         "Profile \"{}\" exited after {}",
-                                        profile.title, playtime
+                                        profile.display_title(), playtime
                                     );
                                 } else {
                                     warn!(
                                         "Profile \"{}\" exited after {} with {}",
-                                        profile.title, playtime, status
+                                        profile.display_title(), playtime, status
                                     );
                                 }
                                 profile.total_playtime =
@@ -488,7 +521,7 @@ pub fn handle_main_screen_event(
                                                 context,
                                                 screenshots_folder,
                                                 PathBuf::from(&state.screenshot_folder)
-                                                    .join(&profile.title),
+                                                    .join(profile.display_title()),
                                                 profile.last_played.unwrap(),
                                                 state.screenshot_action == ScreenshotAction::Move,
                                             )
@@ -519,6 +552,11 @@ pub fn handle_main_screen_event(
                     }
                     KeyCode::Char('d') => {
                         state.should_confirm_deletion = true;
+                    }
+                    KeyCode::Char('n') if profiles_count > 0 => {
+                        if let Some(profile) = &active_profile {
+                            state.title_input = Some(TextInput::new(profile.display_title()));
+                        }
                     }
                     KeyCode::Char('s') if profiles_count > 0 => {
                         cd_to_path_or_home(
@@ -623,7 +661,7 @@ fn handle_profile_swap(state: &mut State, offset: i32) {
 
 fn create_new_profile(state: &State) -> Profile {
     let default_profile = Profile {
-        title: "New profile".to_string(),
+        computed_title: "New profile".to_string(),
         sourceport: state.last_sourceport_path.clone(),
         iwad: state.last_iwad_path.clone(),
         created_at: Local::now(),

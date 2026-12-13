@@ -45,6 +45,8 @@ struct State {
     #[serde(skip)]
     extra_args_input: Option<TextInput>,
     #[serde(skip)]
+    title_input: Option<TextInput>,
+    #[serde(skip)]
     should_confirm_deletion: bool,
     #[serde(skip)]
     just_copied_commandline: bool,

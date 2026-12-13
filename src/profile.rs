@@ -22,7 +22,11 @@ impl ToString for WrapperMode {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
-    pub title: String,
+    pub title: Option<String>,
+    /// Persisted so the list can show it before `invalidate` scans the files,
+    /// which only happens once a profile is selected. Otherwise every profile's WADs
+    /// would need scanning on startup.
+    pub computed_title: String,
     pub sourceport: Option<String>,
     pub iwad: Option<String>,
     pub files: Vec<String>,
@@ -45,7 +49,7 @@ pub struct Profile {
 impl Profile {
     pub fn invalidate(&mut self) {
         let (file, wad) = find_primary_game_file(&self.files);
-        self.title = file
+        self.computed_title = file
             .as_ref()
             .and_then(|f| Path::new(f).file_stem())
             .and_then(|f| f.to_str())
@@ -54,6 +58,16 @@ impl Profile {
         self.primary_file = file.clone();
         self.primary_wad = wad;
         self.is_initialized = true;
+    }
+
+    pub fn display_title(&self) -> &str {
+        self.title.as_deref().unwrap_or(&self.computed_title)
+    }
+
+    /// Empty or computed-equal input clears the custom title.
+    pub fn set_title(&mut self, input: &str) {
+        let input = input.trim();
+        self.title = (!input.is_empty() && input != self.computed_title).then(|| input.to_string());
     }
 
     pub fn extra_args_list(&self) -> Vec<String> {
