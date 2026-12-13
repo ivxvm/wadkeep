@@ -94,20 +94,14 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                     active_profile.invalidate();
                     state.active_screen = Screen::Main;
                 }
-                KeyCode::Tab => {
-                    handle_file_manager_nav(&mut state, 1);
-                }
-                KeyCode::BackTab /* Shift+Tab */ => {
-                    handle_file_manager_nav(&mut state, -1);
-                }
-                KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') => {
+                KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') | KeyCode::BackTab => {
                     if k.modifiers.contains(KeyModifiers::CONTROL) {
                         handle_file_manager_swap(&mut state, -1);
                     } else {
                         handle_file_manager_nav(&mut state, -1);
                     };
                 }
-                KeyCode::Down | KeyCode::Char('s') | KeyCode::Char('j') => {
+                KeyCode::Down | KeyCode::Char('s') | KeyCode::Char('j') | KeyCode::Tab => {
                     if k.modifiers.contains(KeyModifiers::CONTROL) {
                         handle_file_manager_swap(&mut state, 1);
                     } else {

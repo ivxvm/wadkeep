@@ -20,8 +20,8 @@ use std::{
 };
 
 use crate::{
-    State, build_cmd,
-    helpers::{cd_to_path_or_home, wrap_index_offset},
+    State,
+    helpers::{cd_to_path_or_home, init_terminal, restore_terminal, wrap_index_offset},
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::proton_picker::find_installed_proton_runners,
     screens::{Confirmation, Screen, hint_spans, render_confirmation, render_hints},
@@ -326,7 +326,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let commandline_inner_area = commandline_block.inner(commandline_area);
     frame.render_widget(commandline_block, commandline_area);
     let base_commandline = active_profile
-        .and_then(|p| build_cmd(p, false))
+        .and_then(|p| p.build_cmd(false))
         .map(|c| format!("{:?}", c))
         .unwrap_or_default();
     let extra_args = active_profile.and_then(|p| p.extra_args.as_deref());
@@ -451,13 +451,7 @@ pub fn handle_main_screen_event(
                 let mut active_profile = state.profiles.get_mut(state.active_profile_idx);
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
-                    KeyCode::Tab => {
-                        handle_profile_nav(&mut state, 1);
-                    }
-                    KeyCode::BackTab /* Shift+Tab */ => {
-                        handle_profile_nav(&mut state, -1);
-                    }
-                    KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') => {
+                    KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') | KeyCode::BackTab => {
                         if k.modifiers.contains(KeyModifiers::CONTROL)
                             && state.profile_ordering == ProfileSorting::Manual
                         {
@@ -466,7 +460,7 @@ pub fn handle_main_screen_event(
                             handle_profile_nav(&mut state, -1);
                         }
                     }
-                    KeyCode::Down | KeyCode::Char('s') | KeyCode::Char('j') => {
+                    KeyCode::Down | KeyCode::Char('s') | KeyCode::Char('j') | KeyCode::Tab => {
                         if k.modifiers.contains(KeyModifiers::CONTROL)
                             && state.profile_ordering == ProfileSorting::Manual
                         {
@@ -477,7 +471,7 @@ pub fn handle_main_screen_event(
                     }
                     KeyCode::Enter => {
                         if let Some(profile) = active_profile
-                            && build_cmd(profile, true).is_some()
+                            && profile.build_cmd(true).is_some()
                         {
                             // Hints new users that files are added separately, not after Enter
                             if profile.files.is_empty() && profile.last_played.is_none() {
@@ -567,7 +561,9 @@ pub fn handle_main_screen_event(
                         if k.modifiers.contains(KeyModifiers::ALT) {
                             state.color_scheme = toggle_color_scheme(state.color_scheme);
                         } else {
-                            if let Some(cmd) = active_profile.as_deref().and_then(|p| build_cmd(p, true)) {
+                            if let Some(cmd) =
+                                active_profile.as_deref().and_then(|p| p.build_cmd(true))
+                            {
                                 state.just_copied_commandline = true;
                                 state
                                     .clipboard
@@ -606,7 +602,7 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
     let Some(profile) = state.profiles.get_mut(state.active_profile_idx) else {
         return;
     };
-    if let Some(mut cmd) = build_cmd(profile, true) {
+    if let Some(mut cmd) = profile.build_cmd(true) {
         info!(
             "Launching profile \"{}\": {:?}",
             profile.display_title(),
@@ -614,7 +610,7 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
         );
         let now = Instant::now();
         profile.last_played = Some(Local::now());
-        ratatui::restore();
+        restore_terminal();
         let status = cmd.spawn().unwrap().wait().unwrap();
         profile.last_session_playtime = now.elapsed();
         let playtime = format_playtime(profile.last_session_playtime);
@@ -658,7 +654,7 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
             }
         }
         sort_profiles(state);
-        *terminal = ratatui::init();
+        *terminal = init_terminal();
     }
 }
 

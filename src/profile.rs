@@ -2,7 +2,7 @@ use chrono::prelude::*;
 use crustywad::Wad;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::{path::Path, time::Duration};
+use std::{path::Path, process::Command, time::Duration};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum WrapperMode {
@@ -67,6 +67,61 @@ impl Profile {
         self.primary_file = file.clone();
         self.primary_wad = wad;
         self.is_initialized = true;
+    }
+
+    pub fn build_cmd(&self, include_extra: bool) -> Option<Command> {
+        let sourceport = self.sourceport.as_ref()?;
+        let iwad = self.iwad.as_ref()?;
+        let mut argv: Vec<&str> = Vec::new();
+        if self.mangohud_mode == Some(WrapperMode::Bin) {
+            argv.push("mangohud");
+        }
+        if self.primerun_mode == Some(WrapperMode::Bin) {
+            argv.push("prime-run");
+        }
+        if self.umu_protonpath.is_some() {
+            argv.push("umu-run");
+        }
+        argv.push(sourceport.as_str());
+        argv.push("-iwad");
+        argv.push(iwad.as_str());
+        let (patches, pwads): (Vec<&str>, Vec<&str>) = self
+            .files
+            .iter()
+            .map(String::as_str)
+            .partition(|f| is_dehacked_patch(f));
+        if !pwads.is_empty() {
+            argv.push("-file");
+            argv.extend(pwads);
+        }
+        if !patches.is_empty() {
+            argv.push("-deh");
+            argv.extend(patches);
+        }
+        let mut cmd = Command::new(argv[0]);
+        cmd.current_dir(
+            self.sourceport
+                .as_ref()
+                .and_then(|f| Path::new(f).parent().and_then(|p| p.to_str()))
+                .unwrap_or("."),
+        );
+        cmd.args(&argv[1..]);
+        if include_extra {
+            cmd.args(self.extra_args_list());
+        }
+        if let Some(protonpath) = &self.umu_protonpath {
+            cmd.env("PROTONPATH", protonpath);
+            cmd.env("UMU_RUNTIME_UPDATE", "0");
+        }
+        if self.mangohud_mode == Some(WrapperMode::Env) {
+            cmd.env("MANGOHUD", "1");
+        }
+        if self.primerun_mode == Some(WrapperMode::Env) {
+            cmd.env("__NV_PRIME_RENDER_OFFLOAD", "1")
+                .env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
+                .env("__VK_LAYER_NV_optimus", "NVIDIA_only");
+        }
+        Some(cmd)
     }
 
     pub fn display_title(&self) -> &str {
@@ -160,4 +215,13 @@ fn find_primary_game_file(paths: &[String]) -> (Option<String>, Option<Wad>) {
         }
     }
     (None, None)
+}
+
+/// DeHackEd (.deh, .bex) and Heretic HHE (.hhe) patches load via `-deh`;
+/// ports treat everything passed to `-file` as a PWAD.
+fn is_dehacked_patch(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["deh", "bex", "hhe"].contains(&e.to_ascii_lowercase().as_str()))
 }

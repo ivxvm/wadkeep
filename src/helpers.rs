@@ -1,6 +1,14 @@
-use crossterm::event::{Event, KeyCode, KeyModifiers};
+use crossterm::{
+    event::{
+        Event, KeyCode, KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+        PushKeyboardEnhancementFlags,
+    },
+    execute,
+};
 use log::warn;
+use ratatui::DefaultTerminal;
 use ratatui_explorer::{FileExplorer, Input};
+use std::io::stdout;
 
 pub fn wrap_index_offset(index: usize, offset: i32, total: usize) -> usize {
     let new_idx = (index as i32) + offset;
@@ -68,4 +76,20 @@ pub fn handle_file_explorer_event(file_explorer: &mut FileExplorer, event: &Even
         _ => event.into(),
     };
     file_explorer.handle(input).unwrap();
+}
+
+/// Opts into the kitty keyboard protocol where supported, so Ctrl+Tab is distinguishable from Tab.
+pub fn init_terminal() -> DefaultTerminal {
+    let terminal = ratatui::init();
+    let _ = execute!(
+        stdout(),
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+    );
+    terminal
+}
+
+pub fn restore_terminal() {
+    // Pop before leaving the alternate screen, which has its own flags stack
+    let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
+    ratatui::restore();
 }

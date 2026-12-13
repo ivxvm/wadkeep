@@ -6,11 +6,7 @@ use log::{info, warn};
 use ratatui::{DefaultTerminal, Frame};
 use ratatui_explorer::FileExplorer;
 use serde::{Deserialize, Serialize};
-use std::{
-    fs::rename,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{fs::rename, path::PathBuf};
 
 mod helpers;
 mod logging;
@@ -21,7 +17,7 @@ mod theme;
 mod widgets;
 use helpers::*;
 use logging::*;
-use profile::{Profile, ProfileSorting, WrapperMode};
+use profile::{Profile, ProfileSorting};
 use screens::{
     Confirmation, Screen, file_browser::*, file_manager::*, main_screen::*, proton_picker::*,
 };
@@ -87,7 +83,7 @@ fn main() -> color_eyre::Result<()> {
 }
 
 fn app() -> std::io::Result<()> {
-    let mut terminal = ratatui::init();
+    let mut terminal = init_terminal();
     let mut state: State = match confy::load("avtui", None) {
         Ok(state) => state,
         Err(_) => {
@@ -125,7 +121,7 @@ fn app() -> std::io::Result<()> {
         confy::store("avtui", None, &state).unwrap();
         if state.should_exit {
             info!("Exiting avtui");
-            ratatui::restore();
+            restore_terminal();
             break Ok(());
         }
     }
@@ -196,69 +192,4 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
             }
         }
     }
-}
-
-/// DeHackEd (.deh, .bex) and Heretic HHE (.hhe) patches load via `-deh`;
-/// ports treat everything passed to `-file` as a PWAD.
-fn is_dehacked_patch(path: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| ["deh", "bex", "hhe"].contains(&e.to_ascii_lowercase().as_str()))
-}
-
-fn build_cmd(active_profile: &Profile, include_extra: bool) -> Option<Command> {
-    let sourceport = active_profile.sourceport.as_ref()?;
-    let iwad = active_profile.iwad.as_ref()?;
-    let mut argv: Vec<&str> = Vec::new();
-    if active_profile.mangohud_mode == Some(WrapperMode::Bin) {
-        argv.push("mangohud");
-    }
-    if active_profile.primerun_mode == Some(WrapperMode::Bin) {
-        argv.push("prime-run");
-    }
-    if active_profile.umu_protonpath.is_some() {
-        argv.push("umu-run");
-    }
-    argv.push(sourceport.as_str());
-    argv.push("-iwad");
-    argv.push(iwad.as_str());
-    let (patches, pwads): (Vec<&str>, Vec<&str>) = active_profile
-        .files
-        .iter()
-        .map(String::as_str)
-        .partition(|f| is_dehacked_patch(f));
-    if !pwads.is_empty() {
-        argv.push("-file");
-        argv.extend(pwads);
-    }
-    if !patches.is_empty() {
-        argv.push("-deh");
-        argv.extend(patches);
-    }
-    let mut cmd = Command::new(argv[0]);
-    cmd.current_dir(
-        active_profile
-            .sourceport
-            .as_ref()
-            .and_then(|f| Path::new(f).parent().and_then(|p| p.to_str()))
-            .unwrap_or("."),
-    );
-    cmd.args(&argv[1..]);
-    if include_extra {
-        cmd.args(active_profile.extra_args_list());
-    }
-    if let Some(protonpath) = &active_profile.umu_protonpath {
-        cmd.env("PROTONPATH", protonpath);
-        cmd.env("UMU_RUNTIME_UPDATE", "0");
-    }
-    if active_profile.mangohud_mode == Some(WrapperMode::Env) {
-        cmd.env("MANGOHUD", "1");
-    }
-    if active_profile.primerun_mode == Some(WrapperMode::Env) {
-        cmd.env("__NV_PRIME_RENDER_OFFLOAD", "1")
-            .env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
-            .env("__VK_LAYER_NV_optimus", "NVIDIA_only");
-    }
-    Some(cmd)
 }
