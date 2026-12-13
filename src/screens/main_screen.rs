@@ -32,6 +32,13 @@ use crate::{
 
 const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
 
+/// Action awaiting a repeated keypress before it's carried out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Confirmation {
+    Delete,
+    EmptyRun,
+}
+
 pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let toplevel_layout = Layout::vertical([Fill(1), Length(1)]);
     let [main_area, hints_area] = toplevel_layout.areas(frame.area());
@@ -48,12 +55,20 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                 &[("Esc", "Cancel")],
             ],
         );
-    } else if state.should_confirm_deletion {
+    } else if let Some(confirmation) = state.pending_confirmation {
+        let (prefix, key, suffix) = match confirmation {
+            Confirmation::Delete => (" Press ", "D", " again to confirm "),
+            Confirmation::EmptyRun => (
+                " Profile is empty, press ",
+                "Enter",
+                " again to confirm running it ",
+            ),
+        };
         frame.render_widget(
             Line::from(vec![
-                " Press ".bg(state.theme.hint_bg),
-                "D".bg(state.theme.hint_bg).fg(state.theme.hotkey_fg),
-                " again to confirm ".bg(state.theme.hint_bg),
+                prefix.bg(state.theme.hint_bg),
+                key.bg(state.theme.hint_bg).fg(state.theme.hotkey_fg),
+                suffix.bg(state.theme.hint_bg),
             ])
             .centered(),
             hints_area,
@@ -74,7 +89,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             &state.theme,
             &[
                 nav_hints,
-                &[("R", "Run"), ("T", "Title")],
+                &[("Enter", "Run"), ("Space", "Rename")],
                 &[("A", "Add"), ("D", "Delete")],
                 &[("/", "About"), ("Esc, Q", "Quit")],
             ],
@@ -441,9 +456,9 @@ pub fn handle_main_screen_event(
                     TextInputAction::Cancel => state.title_input = None,
                     TextInputAction::None => {}
                 }
-            } else if state.should_confirm_deletion {
-                match k.code {
-                    KeyCode::Char('d') => {
+            } else if let Some(confirmation) = state.pending_confirmation.take() {
+                match (confirmation, k.code) {
+                    (Confirmation::Delete, KeyCode::Char('d')) => {
                         state.profiles.remove(state.active_profile_idx);
                         if state.active_profile_idx == state.profiles.len()
                             && state.active_profile_idx > 0
@@ -451,9 +466,14 @@ pub fn handle_main_screen_event(
                             state.active_profile_idx -= 1;
                         }
                     }
+                    (Confirmation::EmptyRun, KeyCode::Enter) => {
+                        if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
+                            profile.is_vanilla = true;
+                        }
+                        run_active_profile(state, terminal);
+                    }
                     _ => {}
                 }
-                state.should_confirm_deletion = false;
             } else {
                 let profiles_count = state.profiles.len();
                 let mut active_profile = state.profiles.get_mut(state.active_profile_idx);
@@ -487,58 +507,14 @@ pub fn handle_main_screen_event(
                             handle_profile_nav(&mut state, 1);
                         }
                     }
-                    KeyCode::Char('r') => {
-                        if let Some(profile) = active_profile {
-                            if let Some(mut cmd) = build_cmd(profile, true) {
-                                info!("Launching profile \"{}\": {:?}", profile.display_title(), cmd);
-                                let now = Instant::now();
-                                profile.last_played = Some(Local::now());
-                                ratatui::restore();
-                                let status = cmd.spawn().unwrap().wait().unwrap();
-                                profile.last_session_playtime = now.elapsed();
-                                let playtime = format_playtime(profile.last_session_playtime);
-                                if status.success() {
-                                    info!(
-                                        "Profile \"{}\" exited after {}",
-                                        profile.display_title(), playtime
-                                    );
-                                } else {
-                                    warn!(
-                                        "Profile \"{}\" exited after {} with {}",
-                                        profile.display_title(), playtime, status
-                                    );
-                                }
-                                profile.total_playtime =
-                                    profile.total_playtime.add(profile.last_session_playtime);
-                                if state.screenshot_action != ScreenshotAction::None {
-                                    let screenshots_folder = get_screenshots_folder(
-                                        profile.sourceport.as_ref().unwrap(),
-                                    )
-                                    .unwrap();
-                                    match state.screenshot_mode {
-                                        ScreenshotMode::SingleFolder => {
-                                            copy_screenshots(
-                                                screenshots_folder,
-                                                &state.screenshot_folder,
-                                                profile.last_played.unwrap(),
-                                                state.screenshot_action == ScreenshotAction::Move,
-                                            )
-                                            .unwrap();
-                                        }
-                                        ScreenshotMode::FolderPerProfile => {
-                                            copy_screenshots(
-                                                screenshots_folder,
-                                                PathBuf::from(&state.screenshot_folder)
-                                                    .join(profile.display_title()),
-                                                profile.last_played.unwrap(),
-                                                state.screenshot_action == ScreenshotAction::Move,
-                                            )
-                                            .unwrap();
-                                        }
-                                    }
-                                }
-                                sort_profiles(state);
-                                *terminal = ratatui::init();
+                    KeyCode::Enter => {
+                        if let Some(profile) = active_profile
+                            && build_cmd(profile, true).is_some()
+                        {
+                            if profile.files.is_empty() && !profile.is_vanilla {
+                                state.pending_confirmation = Some(Confirmation::EmptyRun);
+                            } else {
+                                run_active_profile(state, terminal);
                             }
                         }
                     }
@@ -559,9 +535,9 @@ pub fn handle_main_screen_event(
                         state.screenshot_mode = toggle_screenshot_mode(state.screenshot_mode);
                     }
                     KeyCode::Char('d') => {
-                        state.should_confirm_deletion = true;
+                        state.pending_confirmation = Some(Confirmation::Delete);
                     }
-                    KeyCode::Char('t') if profiles_count > 0 => {
+                    KeyCode::Char(' ') if profiles_count > 0 => {
                         if let Some(profile) = &active_profile {
                             state.title_input = Some(TextInput::new(profile.display_title()));
                         }
@@ -656,6 +632,66 @@ pub fn handle_main_screen_event(
     }
 }
 
+fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
+    let Some(profile) = state.profiles.get_mut(state.active_profile_idx) else {
+        return;
+    };
+    if let Some(mut cmd) = build_cmd(profile, true) {
+        info!(
+            "Launching profile \"{}\": {:?}",
+            profile.display_title(),
+            cmd
+        );
+        let now = Instant::now();
+        profile.last_played = Some(Local::now());
+        ratatui::restore();
+        let status = cmd.spawn().unwrap().wait().unwrap();
+        profile.last_session_playtime = now.elapsed();
+        let playtime = format_playtime(profile.last_session_playtime);
+        if status.success() {
+            info!(
+                "Profile \"{}\" exited after {}",
+                profile.display_title(),
+                playtime
+            );
+        } else {
+            warn!(
+                "Profile \"{}\" exited after {} with {}",
+                profile.display_title(),
+                playtime,
+                status
+            );
+        }
+        profile.total_playtime = profile.total_playtime.add(profile.last_session_playtime);
+        if state.screenshot_action != ScreenshotAction::None {
+            let screenshots_folder =
+                get_screenshots_folder(profile.sourceport.as_ref().unwrap()).unwrap();
+            match state.screenshot_mode {
+                ScreenshotMode::SingleFolder => {
+                    copy_screenshots(
+                        screenshots_folder,
+                        &state.screenshot_folder,
+                        profile.last_played.unwrap(),
+                        state.screenshot_action == ScreenshotAction::Move,
+                    )
+                    .unwrap();
+                }
+                ScreenshotMode::FolderPerProfile => {
+                    copy_screenshots(
+                        screenshots_folder,
+                        PathBuf::from(&state.screenshot_folder).join(profile.display_title()),
+                        profile.last_played.unwrap(),
+                        state.screenshot_action == ScreenshotAction::Move,
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        sort_profiles(state);
+        *terminal = ratatui::init();
+    }
+}
+
 fn handle_profile_nav(state: &mut State, offset: i32) {
     state.active_profile_idx =
         wrap_index_offset(state.active_profile_idx, offset, state.profiles.len());
@@ -673,13 +709,12 @@ fn handle_profile_swap(state: &mut State, offset: i32) {
 
 fn create_new_profile(state: &State) -> Profile {
     let default_profile = Profile {
-        computed_title: "New profile".to_string(),
         sourceport: state.last_sourceport_path.clone(),
         iwad: state.last_iwad_path.clone(),
         created_at: Local::now(),
         ..Default::default()
     };
-    if let Some(profile) = state.profiles.get(state.active_profile_idx) {
+    let mut profile = if let Some(profile) = state.profiles.get(state.active_profile_idx) {
         Profile {
             sourceport: profile.sourceport.clone(),
             iwad: profile.iwad.clone(),
@@ -690,7 +725,9 @@ fn create_new_profile(state: &State) -> Profile {
         }
     } else {
         default_profile
-    }
+    };
+    profile.invalidate();
+    profile
 }
 
 fn sort_profiles(state: &mut State) {

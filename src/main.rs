@@ -48,7 +48,7 @@ struct State {
     #[serde(skip)]
     title_input: Option<TextInput>,
     #[serde(skip)]
-    should_confirm_deletion: bool,
+    pending_confirmation: Option<Confirmation>,
     #[serde(skip)]
     just_copied_commandline: bool,
     #[serde(skip)]
@@ -176,6 +176,7 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                                 }
                                 Screen::IwadPicker => {
                                     active_profile.iwad = Some(path.clone());
+                                    active_profile.invalidate();
                                     state.last_iwad_path = Some(path);
                                 }
                                 Screen::ScreenshotFolderPicker => {
