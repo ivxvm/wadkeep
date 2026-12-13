@@ -10,7 +10,7 @@ use ratatui::{
         Layout, Rect,
     },
     style::Stylize,
-    text::Line,
+    text::{Line, Span},
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,13 @@ pub enum Screen {
     ProtonPicker,
 }
 
+pub fn hint_spans<'a>(theme: &Theme, key: &str, label: &str) -> [Span<'a>; 2] {
+    [
+        format!(" {key}: ").bg(theme.hint_bg).fg(theme.hotkey_fg),
+        format!("{label} ").bg(theme.hint_bg),
+    ]
+}
+
 /// Spreads `(key, label)` groups across `area`; shows only keys when labels don't fit.
 pub fn render_hints(frame: &mut Frame, area: Rect, theme: &Theme, groups: &[&[(&str, &str)]]) {
     let build_lines = |compact: bool| -> Vec<Line> {
@@ -41,8 +48,7 @@ pub fn render_hints(frame: &mut Frame, area: Rect, theme: &Theme, groups: &[&[(&
                     if compact {
                         spans.push(format!(" {key} ").bg(theme.hint_bg).fg(theme.hotkey_fg));
                     } else {
-                        spans.push(format!(" {key}: ").bg(theme.hint_bg).fg(theme.hotkey_fg));
-                        spans.push(format!("{label} ").bg(theme.hint_bg));
+                        spans.extend(hint_spans(theme, key, label));
                     }
                 }
                 Line::from(spans)

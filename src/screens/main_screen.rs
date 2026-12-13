@@ -23,7 +23,7 @@ use crate::{
     helpers::{cd_to_path_or_home, wrap_index_offset},
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::proton_picker::find_installed_proton_runners,
-    screens::{Screen, render_hints},
+    screens::{Screen, hint_spans, render_hints},
     screenshots::*,
     theme::ThemeType,
     widgets::text_input::{TextInput, TextInputAction, render_wrapped},
@@ -35,7 +35,8 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
     let toplevel_layout = Layout::vertical([Fill(1), Length(1)]);
     let [main_area, hints_area] = toplevel_layout.areas(frame.area());
 
-    if state.extra_args_input.is_some() || state.title_input.is_some() {
+    let is_editing = state.extra_args_input.is_some() || state.title_input.is_some();
+    if is_editing {
         render_hints(
             frame,
             hints_area,
@@ -72,8 +73,8 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
             &context.theme,
             &[
                 nav_hints,
-                &[("R", "Run")],
-                &[("A", "Add"), ("D", "Delete"), ("N", "Rename")],
+                &[("R", "Run"), ("T", "Title")],
+                &[("A", "Add"), ("D", "Delete")],
                 &[("/", "About"), ("Esc, Q", "Quit")],
             ],
         );
@@ -308,11 +309,21 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
         ]),
         stats_block.inner(stats_area),
     );
-    let mut commandline_hints = vec![" E: ".set_style(context.theme.hotkey_fg), "Extra ".into()];
-    if state.just_copied_commandline {
-        commandline_hints.push(" Copied! ".set_style(context.theme.option_primary));
-    } else {
-        commandline_hints.extend([" C: ".set_style(context.theme.hotkey_fg), "Copy ".into()]);
+    let mut commandline_hints = Vec::new();
+    if !is_editing {
+        commandline_hints.push(" ".into());
+        commandline_hints.extend(hint_spans(&context.theme, "E", "Extra"));
+        commandline_hints.push(" ".into());
+        if state.just_copied_commandline {
+            commandline_hints.push(
+                " Copied! "
+                    .set_style(context.theme.option_primary)
+                    .bg(context.theme.hint_bg),
+            );
+        } else {
+            commandline_hints.extend(hint_spans(&context.theme, "C", "Copy"));
+        }
+        commandline_hints.push(" ".into());
     }
     let commandline_block = Block::bordered()
         .border_style(context.theme.block_border)
@@ -553,7 +564,7 @@ pub fn handle_main_screen_event(
                     KeyCode::Char('d') => {
                         state.should_confirm_deletion = true;
                     }
-                    KeyCode::Char('n') if profiles_count > 0 => {
+                    KeyCode::Char('t') if profiles_count > 0 => {
                         if let Some(profile) = &active_profile {
                             state.title_input = Some(TextInput::new(profile.display_title()));
                         }
