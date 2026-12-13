@@ -22,7 +22,9 @@ mod widgets;
 use helpers::*;
 use logging::*;
 use profile::{Profile, ProfileSorting, WrapperMode};
-use screens::{Screen, file_browser::*, file_manager::*, main_screen::*, proton_picker::*};
+use screens::{
+    Confirmation, Screen, file_browser::*, file_manager::*, main_screen::*, proton_picker::*,
+};
 use screenshots::{ScreenshotAction, ScreenshotMode};
 use theme::*;
 use widgets::text_input::TextInput;

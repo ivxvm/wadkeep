@@ -16,7 +16,7 @@ use crate::{
         cd_to_path_or_home, handle_file_explorer_event, jump_to_letter, try_open_folder,
         wrap_index_offset,
     },
-    screens::{Screen, render_hints},
+    screens::{Confirmation, Screen, render_confirmation, render_hints},
 };
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -29,19 +29,29 @@ pub enum FileManagerScreen {
 
 pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
     let [main_area, hints_area] = Layout::vertical([Fill(1), Length(1)]).areas(frame.area());
-    render_hints(
-        frame,
-        hints_area,
-        &state.theme,
-        &[
+    if let Some(confirmation) = state.pending_confirmation {
+        render_confirmation(frame, hints_area, &state.theme, confirmation);
+    } else {
+        let file_hints: &[(&str, &str)] =
+            if state.profiles[state.active_profile_idx].files.is_empty() {
+                &[("A", "Add")]
+            } else {
+                &[("A", "Add"), ("D", "Delete"), ("E", "Edit")]
+            };
+        render_hints(
+            frame,
+            hints_area,
+            &state.theme,
             &[
-                ("Up/Down, W/S, J/K, Tab", "Navigate"),
-                ("Ctrl+Navigate", "Reorder"),
+                &[
+                    ("Up/Down, W/S, J/K, Tab", "Navigate"),
+                    ("Ctrl+Navigate", "Reorder"),
+                ],
+                file_hints,
+                &[("Esc, Q", "Back")],
             ],
-            &[("A", "Add"), ("E", "Edit"), ("D", "Delete")],
-            &[("Esc, Q", "Back")],
-        ],
-    );
+        );
+    }
     let files_block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
@@ -67,6 +77,18 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
         .or_else(|| state.last_file_path.clone());
     match event {
         Event::Key(k) if k.kind == KeyEventKind::Press => match state.active_file_manager_screen {
+            FileManagerScreen::Main if state.pending_confirmation.is_some() => {
+                if state.pending_confirmation.take() == Some(Confirmation::Delete)
+                    && k.code == KeyCode::Char('d')
+                {
+                    active_profile.files.remove(state.active_file_idx);
+                    if state.active_file_idx == active_profile.files.len()
+                        && state.active_file_idx > 0
+                    {
+                        state.active_file_idx -= 1;
+                    }
+                }
+            }
             FileManagerScreen::Main => match k.code {
                 KeyCode::Char('q') | KeyCode::Esc | KeyCode::Enter => {
                     active_profile.invalidate();
@@ -96,15 +118,10 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                     cd_to_path_or_home(&mut state.file_explorer, active_file);
                     state.active_file_manager_screen = FileManagerScreen::AddFile;
                 }
-                KeyCode::Char('d') => {
-                    active_profile.files.remove(state.active_file_idx);
-                    if state.active_file_idx == active_profile.files.len()
-                        && state.active_file_idx > 0
-                    {
-                        state.active_file_idx -= 1;
-                    }
+                KeyCode::Char('d') if !active_profile.files.is_empty() => {
+                    state.pending_confirmation = Some(Confirmation::Delete);
                 }
-                KeyCode::Char('e') => {
+                KeyCode::Char('e') if !active_profile.files.is_empty() => {
                     cd_to_path_or_home(&mut state.file_explorer, active_file);
                     state.active_file_manager_screen = FileManagerScreen::ModifyFile
                 }

@@ -24,20 +24,13 @@ use crate::{
     helpers::{cd_to_path_or_home, wrap_index_offset},
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::proton_picker::find_installed_proton_runners,
-    screens::{Screen, hint_spans, render_hints},
+    screens::{Confirmation, Screen, hint_spans, render_confirmation, render_hints},
     screenshots::*,
     theme::ThemeType,
     widgets::text_input::{TextInput, TextInputAction, render_wrapped},
 };
 
 const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
-
-/// Action awaiting a repeated keypress before it's carried out.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Confirmation {
-    Delete,
-    EmptyRun,
-}
 
 pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let toplevel_layout = Layout::vertical([Fill(1), Length(1)]);
@@ -56,23 +49,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             ],
         );
     } else if let Some(confirmation) = state.pending_confirmation {
-        let (prefix, key, suffix) = match confirmation {
-            Confirmation::Delete => (" Press ", "D", " again to confirm "),
-            Confirmation::EmptyRun => (
-                " Profile is empty, press ",
-                "Enter",
-                " again to confirm running it ",
-            ),
-        };
-        frame.render_widget(
-            Line::from(vec![
-                prefix.bg(state.theme.hint_bg),
-                key.bg(state.theme.hint_bg).fg(state.theme.hotkey_fg),
-                suffix.bg(state.theme.hint_bg),
-            ])
-            .centered(),
-            hints_area,
-        );
+        render_confirmation(frame, hints_area, &state.theme, confirmation);
     } else {
         // Profiles can only be reordered with manual sorting
         let nav_hints: &[(&str, &str)] = if state.profile_ordering == ProfileSorting::Manual {
@@ -83,17 +60,15 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         } else {
             &[("Up/Down, W/S, J/K, Tab", "Navigate")]
         };
-        render_hints(
-            frame,
-            hints_area,
-            &state.theme,
-            &[
-                nav_hints,
-                &[("Enter", "Run"), ("Space", "Rename")],
-                &[("A", "Add"), ("D", "Delete")],
-                &[("/", "About"), ("Esc, Q", "Quit")],
-            ],
-        );
+        let mut groups: Vec<&[(&str, &str)]> = vec![nav_hints];
+        if state.profiles.is_empty() {
+            groups.push(&[("A", "Add")]);
+        } else {
+            groups.push(&[("Enter", "Run"), ("Space", "Rename")]);
+            groups.push(&[("A", "Add"), ("D", "Delete")]);
+        }
+        groups.push(&[("/", "About"), ("Esc, Q", "Quit")]);
+        render_hints(frame, hints_area, &state.theme, &groups);
     }
 
     let main_layout = Layout::horizontal([Fill(1); 2]);
@@ -528,7 +503,7 @@ pub fn handle_main_screen_event(
                     {
                         state.screenshot_mode = toggle_screenshot_mode(state.screenshot_mode);
                     }
-                    KeyCode::Char('d') => {
+                    KeyCode::Char('d') if profiles_count > 0 => {
                         state.pending_confirmation = Some(Confirmation::Delete);
                     }
                     KeyCode::Char(' ') if profiles_count > 0 => {
