@@ -50,7 +50,7 @@ struct State {
     #[serde(skip)]
     just_copied_commandline: bool,
     #[serde(skip)]
-    #[educe(Default(expression = FileExplorer::new().expect("failed to read current directory")))]
+    #[educe(Default(expression = new_file_explorer()))]
     file_explorer: FileExplorer,
     #[serde(skip)]
     clipboard: Option<Clipboard>, // created on first copy
@@ -162,10 +162,13 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                         state.active_screen = Screen::Main;
                     }
                     KeyCode::Enter => {
-                        if state.active_screen == Screen::ScreenshotFolderPicker
-                            || !try_open_folder(&mut state.file_explorer)
+                        if (state.active_screen == Screen::ScreenshotFolderPicker
+                            || !try_open_folder(&mut state.file_explorer))
+                            && let Some(path) = state
+                                .file_explorer
+                                .current()
+                                .map(|f| f.path.display().to_string())
                         {
-                            let path = state.file_explorer.current().path.display().to_string();
                             let active_profile = &mut state.profiles[state.active_profile_idx];
                             match state.active_screen {
                                 Screen::SourceportPicker => {

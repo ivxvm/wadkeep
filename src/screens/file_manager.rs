@@ -68,7 +68,10 @@ pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
 }
 
 pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
-    let path = state.file_explorer.current().path.display().to_string();
+    let path = state
+        .file_explorer
+        .current()
+        .map(|f| f.path.display().to_string());
     let active_profile = &mut state.profiles[state.active_profile_idx];
     let active_file = active_profile
         .files
@@ -129,7 +132,9 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                     state.active_file_manager_screen = FileManagerScreen::Main
                 }
                 KeyCode::Enter => {
-                    if !try_open_folder(&mut state.file_explorer) {
+                    if !try_open_folder(&mut state.file_explorer)
+                        && let Some(path) = path
+                    {
                         active_profile.files.push(path.clone());
                         state.active_file_idx = active_profile.files.len() - 1;
                         state.last_file_path = Some(path);
@@ -146,7 +151,9 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                     state.active_file_manager_screen = FileManagerScreen::Main
                 }
                 KeyCode::Enter => {
-                    if !try_open_folder(&mut state.file_explorer) {
+                    if !try_open_folder(&mut state.file_explorer)
+                        && let Some(path) = path
+                    {
                         active_profile.files[state.active_file_idx] = path.clone();
                         state.last_file_path = Some(path);
                         state.active_file_manager_screen = FileManagerScreen::Main;

@@ -11,14 +11,14 @@ color-eyre = "0.6.5"
 confy = "2.0.0"
 crossterm = "0.29.0"
 ratatui = "0.30.2"
-ratatui-explorer = "0.3.0"
+ratatui-explorer = { git = "https://github.com/ivxvm/ratatui-explorer", branch = "feat/sort-by" }
 serde = { version = "1.0.229", features = ["derive"] }
 crustywad = { version = "0.9.1", features = ["mmap"] }
 regex = "1.13.1"
 arboard = "3.6.1"
 chrono = { version = "0.4.45", features = ["serde"] }
 dirs = "6.0.0"
-educe = { version = "0.6.0", default-features = false, features = ["Default"] }
+educe = { version = "0.8.2", default-features = false, features = ["Default"] }
 log = "0.4.35"
 fern = "0.7.1"
 shlex = "2.0.1"

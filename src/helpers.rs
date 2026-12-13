@@ -7,8 +7,47 @@ use crossterm::{
 };
 use log::warn;
 use ratatui::DefaultTerminal;
-use ratatui_explorer::{FileExplorer, Input};
-use std::io::stdout;
+use ratatui_explorer::{FileExplorer, FileExplorerBuilder, Input};
+use std::{cmp::Ordering, io::stdout};
+
+pub fn new_file_explorer() -> FileExplorer {
+    FileExplorerBuilder::default()
+        .sort_by(|a, b| natural_cmp(&a.name, &b.name))
+        .build()
+        .expect("failed to read current directory")
+}
+
+/// Case-insensitive, with digit runs compared by value (`map2` < `map10`).
+/// Names equal under that order fall back to plain comparison to keep sorting deterministic.
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let (mut ai, mut bi) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        let ordering = match (ai.peek(), bi.peek()) {
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let take_number = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut digits = String::new();
+                    while let Some(d) = it.next_if(char::is_ascii_digit) {
+                        digits.push(d);
+                    }
+                    digits.trim_start_matches('0').to_string()
+                };
+                let (x, y) = (take_number(&mut ai), take_number(&mut bi));
+                x.len().cmp(&y.len()).then_with(|| x.cmp(&y))
+            }
+            _ => {
+                let x = ai.next().unwrap().to_lowercase();
+                let y = bi.next().unwrap().to_lowercase();
+                x.cmp(y)
+            }
+        };
+        if ordering != Ordering::Equal {
+            return ordering;
+        }
+    }
+}
 
 pub fn wrap_index_offset(index: usize, offset: i32, total: usize) -> usize {
     let new_idx = (index as i32) + offset;
@@ -53,12 +92,9 @@ pub fn jump_to_letter(file_explorer: &mut FileExplorer, letter: char) {
 }
 
 pub fn try_open_folder(file_explorer: &mut FileExplorer) -> bool {
-    if file_explorer.current().is_dir {
-        file_explorer
-            .set_cwd(file_explorer.current().path.clone())
-            .map_or(false, |_| true)
-    } else {
-        false
+    match file_explorer.current().filter(|f| f.is_dir) {
+        Some(dir) => file_explorer.set_cwd(dir.path.clone()).is_ok(),
+        None => false,
     }
 }
 
@@ -92,4 +128,35 @@ pub fn restore_terminal() {
     // Pop before leaving the alternate screen, which has its own flags stack
     let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
     ratatui::restore();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn natural_cmp_orders_case_insensitively_and_numerically() {
+        let mut names = vec![
+            "b.wad",
+            "map10.wad",
+            "A.wad",
+            "Map2.wad",
+            "a.wad",
+            "map02.wad",
+            "B",
+        ];
+        names.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(
+            names,
+            [
+                "A.wad",
+                "a.wad",
+                "B",
+                "b.wad",
+                "Map2.wad",
+                "map02.wad",
+                "map10.wad"
+            ]
+        );
+    }
 }
