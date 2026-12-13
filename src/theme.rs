@@ -26,6 +26,12 @@ pub struct Theme {
     pub commandline_preview: Style,
 }
 
+impl Default for Theme {
+    fn default() -> Self {
+        get_theme(ThemeType::default())
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub enum ThemeType {
     #[default]

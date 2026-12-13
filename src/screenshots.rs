@@ -1,14 +1,17 @@
 use chrono::prelude::*;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
     fmt::Debug,
     fs,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
-use crate::Context;
-
 const SCREENSHOT_DATE_FORMAT: &str = "%Y_%m_%d__%H_%M_%S__%3f";
+
+static ZDOOM_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)uzdoom").unwrap());
+static IMAGE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(png|jpe?g)$").unwrap());
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ScreenshotAction {
@@ -34,16 +37,16 @@ pub enum ScreenshotMode {
     SingleFolder,
 }
 
-pub fn get_screenshot_behaviour(context: &Context, sourceport: &str) -> ScreenshotBehaviour {
-    if context.zdoom_regex.is_match(sourceport) {
+pub fn get_screenshot_behaviour(sourceport: &str) -> ScreenshotBehaviour {
+    if ZDOOM_REGEX.is_match(sourceport) {
         ScreenshotBehaviour::UZDoom
     } else {
         ScreenshotBehaviour::Cwd
     }
 }
 
-pub fn get_screenshots_folder(context: &Context, sourceport: &str) -> Option<PathBuf> {
-    match get_screenshot_behaviour(context, sourceport) {
+pub fn get_screenshots_folder(sourceport: &str) -> Option<PathBuf> {
+    match get_screenshot_behaviour(sourceport) {
         ScreenshotBehaviour::UZDoom => {
             // TODO: make this work on Windows, Mac OS
             // TODO: make this work with Linux native version of UZDoom/GZDoom
@@ -60,7 +63,6 @@ pub fn get_screenshots_folder(context: &Context, sourceport: &str) -> Option<Pat
 }
 
 pub fn copy_screenshots(
-    context: &Context,
     source_folder: impl AsRef<Path>,
     target_folder: impl AsRef<Path>,
     from_date: DateTime<Local>,
@@ -70,10 +72,7 @@ pub fn copy_screenshots(
     for screenshot in fs::read_dir(source_folder)? {
         if let Ok(screenshot) = screenshot {
             let path = screenshot.path();
-            if context
-                .image_regex
-                .is_match(path.to_str().unwrap_or_default())
-            {
+            if IMAGE_REGEX.is_match(path.to_str().unwrap_or_default()) {
                 let modified = DateTime::<Local>::from(fs::metadata(&path)?.modified()?);
                 if modified >= from_date {
                     let target_path = target_folder

@@ -1,10 +1,10 @@
 use arboard::Clipboard;
 use chrono::prelude::*;
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use educe::Educe;
 use log::{info, warn};
 use ratatui::{DefaultTerminal, Frame};
-use ratatui_explorer::{FileExplorer, FileExplorerBuilder};
-use regex::Regex;
+use ratatui_explorer::FileExplorer;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::rename,
@@ -27,7 +27,8 @@ use screenshots::{ScreenshotAction, ScreenshotMode};
 use theme::*;
 use widgets::text_input::TextInput;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Educe, Serialize, Deserialize)]
+#[educe(Default)]
 #[serde(default)]
 struct State {
     #[serde(skip)]
@@ -50,6 +51,15 @@ struct State {
     should_confirm_deletion: bool,
     #[serde(skip)]
     just_copied_commandline: bool,
+    #[serde(skip)]
+    #[educe(Default(expression = FileExplorer::new().expect("failed to read current directory")))]
+    file_explorer: FileExplorer,
+    #[serde(skip)]
+    clipboard: Option<Clipboard>, // created on first copy
+    #[serde(skip)]
+    proton_runners: Vec<PathBuf>,
+    #[serde(skip)]
+    theme: Theme,
     profiles: Vec<Profile>,
     profile_ordering: ProfileSorting,
     color_scheme: ThemeType,
@@ -61,16 +71,6 @@ struct State {
     last_sourceport_path: Option<String>,
     last_iwad_path: Option<String>,
     last_file_path: Option<String>,
-}
-
-struct Context {
-    file_explorer: FileExplorer,
-    clipboard: Clipboard,
-    commandline: Option<Command>,
-    proton_runners: Vec<PathBuf>,
-    theme: Theme,
-    zdoom_regex: Regex,
-    image_regex: Regex,
 }
 
 fn main() -> color_eyre::Result<()> {
@@ -109,33 +109,17 @@ fn app() -> std::io::Result<()> {
             .map(|p| p.join("avtui/").display().to_string())
             .unwrap_or_default();
     }
-    let theme = get_theme(state.color_scheme);
-    let mut context = Context {
-        file_explorer: FileExplorerBuilder::build_with_theme(get_file_explorer_theme(&theme))?,
-        clipboard: Clipboard::new().unwrap(),
-        commandline: None,
-        proton_runners: Vec::new(),
-        theme,
-        zdoom_regex: Regex::new(r"(?i)uzdoom").unwrap(),
-        image_regex: Regex::new(r"(?i)\.(png|jpe?g)$").unwrap(),
-    };
     if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
         profile.invalidate();
     }
     loop {
-        context.commandline = build_cmd(&state);
-        context.theme = get_theme(state.color_scheme);
-        context
+        state.theme = get_theme(state.color_scheme);
+        state
             .file_explorer
-            .set_theme(get_file_explorer_theme(&context.theme));
-        terminal.draw(|frame| render(&state, &mut context, frame))?;
+            .set_theme(get_file_explorer_theme(&state.theme));
+        terminal.draw(|frame| render(&state, frame))?;
         state.just_copied_commandline = false;
-        handle_event(
-            &crossterm::event::read()?,
-            &mut state,
-            &mut context,
-            &mut terminal,
-        );
+        handle_event(&crossterm::event::read()?, &mut state, &mut terminal);
         confy::store("avtui", None, &state).unwrap();
         if state.should_exit {
             info!("Exiting avtui");
@@ -145,50 +129,45 @@ fn app() -> std::io::Result<()> {
     }
 }
 
-fn render(state: &State, context: &mut Context, frame: &mut Frame) {
+fn render(state: &State, frame: &mut Frame) {
     match state.active_screen {
         Screen::Main => {
-            render_main_screen(state, context, frame);
+            render_main_screen(state, frame);
         }
         Screen::SourceportPicker | Screen::IwadPicker | Screen::ScreenshotFolderPicker => {
-            render_file_browser_screen(context, frame)
+            render_file_browser_screen(state, frame)
         }
         Screen::FileManager => match state.active_file_manager_screen {
-            FileManagerScreen::Main => render_file_manager_screen(state, context, frame),
-            _ => render_file_browser_screen(context, frame),
+            FileManagerScreen::Main => render_file_manager_screen(state, frame),
+            _ => render_file_browser_screen(state, frame),
         },
         Screen::ProtonPicker => {
-            render_proton_picker_screen(state, context, frame);
+            render_proton_picker_screen(state, frame);
         }
     }
 }
 
-fn handle_event(
-    event: &Event,
-    mut state: &mut State,
-    context: &mut Context,
-    terminal: &mut DefaultTerminal,
-) {
+fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerminal) {
     match state.active_screen {
-        Screen::Main => handle_main_screen_event(&event, &mut state, context, terminal),
-        Screen::FileManager => handle_file_manager_event(&event, &mut state, context),
-        Screen::ProtonPicker => handle_proton_picker_event(&event, &mut state, context),
+        Screen::Main => handle_main_screen_event(&event, &mut state, terminal),
+        Screen::FileManager => handle_file_manager_event(&event, &mut state),
+        Screen::ProtonPicker => handle_proton_picker_event(&event, &mut state),
         Screen::SourceportPicker | Screen::IwadPicker | Screen::ScreenshotFolderPicker => {
             if let Event::Key(k) = event
                 && k.kind == KeyEventKind::Press
             {
                 match k.code {
                     KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
-                        jump_to_letter(&mut context.file_explorer, c);
+                        jump_to_letter(&mut state.file_explorer, c);
                     }
                     KeyCode::Esc | KeyCode::Char('q') => {
                         state.active_screen = Screen::Main;
                     }
                     KeyCode::Enter => {
                         if state.active_screen == Screen::ScreenshotFolderPicker
-                            || !try_open_folder(&mut context.file_explorer)
+                            || !try_open_folder(&mut state.file_explorer)
                         {
-                            let path = context.file_explorer.current().path.display().to_string();
+                            let path = state.file_explorer.current().path.display().to_string();
                             let active_profile = &mut state.profiles[state.active_profile_idx];
                             match state.active_screen {
                                 Screen::SourceportPicker => {
@@ -208,10 +187,10 @@ fn handle_event(
                         }
                     }
                     KeyCode::Tab => {
-                        jump_to_next_file(&mut context.file_explorer);
+                        jump_to_next_file(&mut state.file_explorer);
                     }
                     _ => {
-                        context.file_explorer.handle(event).unwrap();
+                        state.file_explorer.handle(event).unwrap();
                     }
                 }
             }
@@ -219,15 +198,8 @@ fn handle_event(
     }
 }
 
-fn build_cmd(state: &State) -> Option<Command> {
-    let active_profile = state.profiles.get(state.active_profile_idx)?;
-    let mut cmd = build_base_cmd(active_profile)?;
-    cmd.args(active_profile.extra_args_list());
-    Some(cmd)
-}
-
-/// DeHackEd (.deh, .bex) and Heretic HHE (.hhe) patches load via `-deh`; ports treat
-/// everything passed to `-file` as a PWAD.
+/// DeHackEd (.deh, .bex) and Heretic HHE (.hhe) patches load via `-deh`;
+/// ports treat everything passed to `-file` as a PWAD.
 fn is_dehacked_patch(path: &str) -> bool {
     Path::new(path)
         .extension()
@@ -235,7 +207,7 @@ fn is_dehacked_patch(path: &str) -> bool {
         .is_some_and(|e| ["deh", "bex", "hhe"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
-fn build_base_cmd(active_profile: &Profile) -> Option<Command> {
+fn build_cmd(active_profile: &Profile, include_extra: bool) -> Option<Command> {
     let sourceport = active_profile.sourceport.as_ref()?;
     let iwad = active_profile.iwad.as_ref()?;
     let mut argv: Vec<&str> = Vec::new();
@@ -273,6 +245,9 @@ fn build_base_cmd(active_profile: &Profile) -> Option<Command> {
             .unwrap_or("."),
     );
     cmd.args(&argv[1..]);
+    if include_extra {
+        cmd.args(active_profile.extra_args_list());
+    }
     if let Some(protonpath) = &active_profile.umu_protonpath {
         cmd.env("PROTONPATH", protonpath);
         cmd.env("UMU_RUNTIME_UPDATE", "0");

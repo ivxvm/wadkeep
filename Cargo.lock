@@ -108,6 +108,7 @@ dependencies = [
  "crossterm",
  "crustywad",
  "dirs",
+ "educe",
  "fern",
  "log",
  "ratatui",

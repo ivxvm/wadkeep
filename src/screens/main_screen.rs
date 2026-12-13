@@ -1,3 +1,4 @@
+use arboard::Clipboard;
 use chrono::prelude::*;
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use log::{info, warn};
@@ -19,7 +20,7 @@ use std::{
 };
 
 use crate::{
-    Context, State, build_base_cmd,
+    State, build_cmd,
     helpers::{cd_to_path_or_home, wrap_index_offset},
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::proton_picker::find_installed_proton_runners,
@@ -31,7 +32,7 @@ use crate::{
 
 const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
 
-pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Frame) {
+pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let toplevel_layout = Layout::vertical([Fill(1), Length(1)]);
     let [main_area, hints_area] = toplevel_layout.areas(frame.area());
 
@@ -40,7 +41,7 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
         render_hints(
             frame,
             hints_area,
-            &context.theme,
+            &state.theme,
             &[
                 &[("Left/Right, Home/End", "Move Cursor")],
                 &[("Enter", "Save")],
@@ -50,9 +51,9 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
     } else if state.should_confirm_deletion {
         frame.render_widget(
             Line::from(vec![
-                " Press ".bg(context.theme.hint_bg),
-                "D".bg(context.theme.hint_bg).fg(context.theme.hotkey_fg),
-                " again to confirm ".bg(context.theme.hint_bg),
+                " Press ".bg(state.theme.hint_bg),
+                "D".bg(state.theme.hint_bg).fg(state.theme.hotkey_fg),
+                " again to confirm ".bg(state.theme.hint_bg),
             ])
             .centered(),
             hints_area,
@@ -70,7 +71,7 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
         render_hints(
             frame,
             hints_area,
-            &context.theme,
+            &state.theme,
             &[
                 nav_hints,
                 &[("R", "Run"), ("T", "Title")],
@@ -106,9 +107,9 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
     ] = profile_details_layout.areas(details_area);
 
     let profiles_block = Block::bordered()
-        .border_style(context.theme.block_border)
+        .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(" Profile ".set_style(context.theme.block_header));
+        .title(" Profile ".set_style(state.theme.block_header));
     let profiles_inner_area = profiles_block.inner(profiles_area);
     const HIGHLIGHT_SYMBOL: &str = "> ";
     let profiles_list = List::new(state.profiles.iter().enumerate().map(|(i, p)| {
@@ -118,8 +119,8 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
             p.display_title()
         }
     }))
-    .style(context.theme.profile_secondary)
-    .highlight_style(context.theme.profile_primary)
+    .style(state.theme.profile_secondary)
+    .highlight_style(state.theme.profile_primary)
     .highlight_symbol(HIGHLIGHT_SYMBOL);
     let mut profiles_list_state =
         ListState::default().with_selected(Some(state.active_profile_idx));
@@ -137,18 +138,18 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
                 profiles_inner_area.width - symbol_width,
                 1,
             );
-            input.render_after(frame, input_area, &[], context.theme.profile_primary);
+            input.render_after(frame, input_area, &[], state.theme.profile_primary);
         }
     }
 
     let sourceport_block = Block::bordered()
-        .border_style(context.theme.block_border)
+        .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
             " S: "
-                .set_style(context.theme.block_header)
-                .fg(context.theme.hotkey_fg),
-            "Sourceport ".set_style(context.theme.block_header),
+                .set_style(state.theme.block_header)
+                .fg(state.theme.hotkey_fg),
+            "Sourceport ".set_style(state.theme.block_header),
         ]));
     let sourceport_inner_area = sourceport_block.inner(sourceport_area);
     let sourceport_path = active_profile
@@ -157,21 +158,21 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
     frame.render_widget(sourceport_block, sourceport_area);
     frame.render_widget(
         Text::from(if fs::exists(&sourceport_path).unwrap_or(false) {
-            sourceport_path.set_style(context.theme.sourceport)
+            sourceport_path.set_style(state.theme.sourceport)
         } else {
-            sourceport_path.set_style(context.theme.file_error)
+            sourceport_path.set_style(state.theme.file_error)
         }),
         sourceport_inner_area,
     );
 
     let iwad_block = Block::bordered()
-        .border_style(context.theme.block_border)
+        .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
             " I: "
-                .set_style(context.theme.block_header)
-                .fg(context.theme.hotkey_fg),
-            "IWAD ".set_style(context.theme.block_header),
+                .set_style(state.theme.block_header)
+                .fg(state.theme.hotkey_fg),
+            "IWAD ".set_style(state.theme.block_header),
         ]));
     let iwad_inner_area = iwad_block.inner(iwad_area);
     let iwad_path = active_profile
@@ -180,21 +181,21 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
     frame.render_widget(iwad_block, iwad_area);
     frame.render_widget(
         if fs::exists(&iwad_path).unwrap_or(false) {
-            iwad_path.set_style(context.theme.file_primary)
+            iwad_path.set_style(state.theme.file_primary)
         } else {
-            iwad_path.set_style(context.theme.file_error)
+            iwad_path.set_style(state.theme.file_error)
         },
         iwad_inner_area,
     );
 
     let files_block = Block::bordered()
-        .border_style(context.theme.block_border)
+        .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
             " F: "
-                .set_style(context.theme.block_header)
-                .fg(context.theme.hotkey_fg),
-            "Files ".set_style(context.theme.block_header),
+                .set_style(state.theme.block_header)
+                .fg(state.theme.hotkey_fg),
+            "Files ".set_style(state.theme.block_header),
         ]));
     let files_inner_area = files_block.inner(files_area);
     let files_list = List::new(active_profile_files.into_iter().map(|f| {
@@ -203,12 +204,12 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
                 .and_then(|p| p.primary_file.as_ref())
                 .map_or(false, |pf| pf == &f)
             {
-                f.set_style(context.theme.file_primary)
+                f.set_style(state.theme.file_primary)
             } else {
-                f.set_style(context.theme.file_secondary)
+                f.set_style(state.theme.file_secondary)
             }
         } else {
-            f.set_style(context.theme.file_error)
+            f.set_style(state.theme.file_error)
         }
     }));
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
@@ -216,36 +217,36 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
     frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);
 
     let wrappers_block = Block::bordered()
-        .border_style(context.theme.block_border)
+        .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " Wrappers ".set_style(context.theme.block_header),
+            " Wrappers ".set_style(state.theme.block_header),
         ]));
     frame.render_widget(&wrappers_block, wrappers_area);
     frame.render_widget(
         List::new(vec![
             Line::from(vec![
-                "M: ".fg(context.theme.hotkey_fg),
+                "M: ".fg(state.theme.hotkey_fg),
                 "Mangohud:  ".into(),
                 active_profile
                     .and_then(|p| {
                         p.mangohud_mode
-                            .map(|m| m.to_string().set_style(context.theme.wrapper_on))
+                            .map(|m| m.to_string().set_style(state.theme.wrapper_on))
                     })
-                    .unwrap_or("No".set_style(context.theme.wrapper_off)),
+                    .unwrap_or("No".set_style(state.theme.wrapper_off)),
             ]),
             Line::from(vec![
-                "P: ".fg(context.theme.hotkey_fg),
+                "P: ".fg(state.theme.hotkey_fg),
                 "Prime-Run: ".into(),
                 active_profile
                     .and_then(|p| {
                         p.primerun_mode
-                            .map(|m| m.to_string().set_style(context.theme.wrapper_on))
+                            .map(|m| m.to_string().set_style(state.theme.wrapper_on))
                     })
-                    .unwrap_or("No".set_style(context.theme.wrapper_off)),
+                    .unwrap_or("No".set_style(state.theme.wrapper_off)),
             ]),
             Line::from(vec![
-                "U: ".fg(context.theme.hotkey_fg),
+                "U: ".fg(state.theme.hotkey_fg),
                 "Umu-Run:   ".into(),
                 active_profile
                     .and_then(|p| p.umu_protonpath.as_ref())
@@ -255,8 +256,8 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
                             .and_then(|s| s.to_str())
                             .map(|s| s.to_string())
                     })
-                    .map_or("No".set_style(context.theme.wrapper_off), |p| {
-                        p.set_style(context.theme.proton_version)
+                    .map_or("No".set_style(state.theme.wrapper_off), |p| {
+                        p.set_style(state.theme.proton_version)
                     }),
             ]),
         ]),
@@ -265,9 +266,9 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
 
     // TODO: use and parse levelstat with supported sourceports
     let stats_block = Block::bordered()
-        .border_style(context.theme.block_border)
+        .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(" Stats ".set_style(context.theme.block_header));
+        .title(" Stats ".set_style(state.theme.block_header));
     frame.render_widget(&stats_block, stats_area);
     frame.render_widget(
         List::new(vec![
@@ -278,13 +279,13 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
                         || "-".to_string(),
                         |p| format_playtime(p.last_session_playtime),
                     )
-                    .set_style(context.theme.stat_secondary),
+                    .set_style(state.theme.stat_secondary),
             ]),
             Line::from(vec![
                 "Total playtime: ".into(),
                 active_profile
                     .map_or_else(|| "-".to_string(), |p| format_playtime(p.total_playtime))
-                    .set_style(context.theme.stat_primary),
+                    .set_style(state.theme.stat_primary),
             ]),
             Line::from(vec![]),
             Line::from(vec![
@@ -295,7 +296,7 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
                         || "Never".to_string(),
                         |lp| lp.format(STATS_DATE_FORMAT).to_string(),
                     )
-                    .set_style(context.theme.stat_secondary),
+                    .set_style(state.theme.stat_secondary),
             ]),
             Line::from(vec![
                 "Created:     ".into(),
@@ -304,7 +305,7 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
                         || "-".to_string(),
                         |p| p.created_at.format(STATS_DATE_FORMAT).to_string(),
                     )
-                    .set_style(context.theme.stat_primary),
+                    .set_style(state.theme.stat_primary),
             ]),
         ]),
         stats_block.inner(stats_area),
@@ -312,36 +313,36 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
     let mut commandline_hints = Vec::new();
     if !is_editing {
         commandline_hints.push(" ".into());
-        commandline_hints.extend(hint_spans(&context.theme, "E", "Extra"));
+        commandline_hints.extend(hint_spans(&state.theme, "E", "Extra"));
         commandline_hints.push(" ".into());
         if state.just_copied_commandline {
             commandline_hints.push(
                 " Copied! "
-                    .set_style(context.theme.option_primary)
-                    .bg(context.theme.hint_bg),
+                    .set_style(state.theme.option_primary)
+                    .bg(state.theme.hint_bg),
             );
         } else {
-            commandline_hints.extend(hint_spans(&context.theme, "C", "Copy"));
+            commandline_hints.extend(hint_spans(&state.theme, "C", "Copy"));
         }
         commandline_hints.push(" ".into());
     }
     let commandline_block = Block::bordered()
-        .border_style(context.theme.block_border)
+        .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " Commandline ".set_style(context.theme.block_header),
+            " Commandline ".set_style(state.theme.block_header),
         ]))
         .title_bottom(Line::from(commandline_hints).right_aligned());
     let commandline_inner_area = commandline_block.inner(commandline_area);
     frame.render_widget(commandline_block, commandline_area);
     let base_commandline = active_profile
-        .and_then(build_base_cmd)
+        .and_then(|p| build_cmd(p, false))
         .map(|c| format!("{:?}", c))
         .unwrap_or_default();
     let extra_args = active_profile.and_then(|p| p.extra_args.as_deref());
     let separator = if base_commandline.is_empty() { "" } else { " " };
-    let base_style = context.theme.commandline_preview;
-    let extra_style = context.theme.option_primary;
+    let base_style = state.theme.commandline_preview;
+    let extra_style = state.theme.option_primary;
     match &state.extra_args_input {
         Some(input) => input.render_after(
             frame,
@@ -359,51 +360,51 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
     }
 
     let options_block = Block::bordered()
-        .border_style(context.theme.block_border)
+        .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " Options ".set_style(context.theme.block_header),
+            " Options ".set_style(state.theme.block_header),
         ]));
     frame.render_widget(&options_block, options_area);
     frame.render_widget(
         List::new(vec![
             Line::from(vec![
-                "Alt+C: ".fg(context.theme.hotkey_fg),
+                "Alt+C: ".fg(state.theme.hotkey_fg),
                 "Color scheme:       ".into(),
-                format!("{:?}", state.color_scheme).set_style(context.theme.option_primary),
+                format!("{:?}", state.color_scheme).set_style(state.theme.option_primary),
             ]),
             Line::from(vec![
-                "Alt+O: ".fg(context.theme.hotkey_fg),
+                "Alt+O: ".fg(state.theme.hotkey_fg),
                 "Profile ordering:   ".into(),
                 format!("{:?}", state.profile_ordering).set_style(
                     if state.profile_ordering == ProfileSorting::Manual {
-                        context.theme.option_secondary
+                        state.theme.option_secondary
                     } else {
-                        context.theme.option_primary
+                        state.theme.option_primary
                     },
                 ),
             ]),
             Line::from(vec![
-                "Alt+A: ".fg(context.theme.hotkey_fg),
+                "Alt+A: ".fg(state.theme.hotkey_fg),
                 "Screenshot action:  ".into(),
-                format!("{:?}", state.screenshot_action).set_style(context.theme.option_primary),
+                format!("{:?}", state.screenshot_action).set_style(state.theme.option_primary),
             ]),
             if state.screenshot_action == ScreenshotAction::None {
                 Line::from(vec![])
             } else {
                 Line::from(vec![
-                    "Alt+G: ".fg(context.theme.hotkey_fg),
+                    "Alt+G: ".fg(state.theme.hotkey_fg),
                     "Screenshot groups:  ".into(),
-                    format!("{:?}", state.screenshot_mode).set_style(context.theme.option_primary),
+                    format!("{:?}", state.screenshot_mode).set_style(state.theme.option_primary),
                 ])
             },
             if state.screenshot_action == ScreenshotAction::None {
                 Line::from(vec![])
             } else {
                 Line::from(vec![
-                    "Alt+F: ".fg(context.theme.hotkey_fg),
+                    "Alt+F: ".fg(state.theme.hotkey_fg),
                     "Screenshot folder:  ".into(),
-                    format!("{}", state.screenshot_folder).set_style(context.theme.option_primary),
+                    format!("{}", state.screenshot_folder).set_style(state.theme.option_primary),
                 ])
             },
         ]),
@@ -414,7 +415,6 @@ pub fn render_main_screen(state: &State, context: &mut Context, frame: &mut Fram
 pub fn handle_main_screen_event(
     event: &Event,
     mut state: &mut State,
-    context: &mut Context,
     terminal: &mut DefaultTerminal,
 ) {
     match event {
@@ -489,7 +489,7 @@ pub fn handle_main_screen_event(
                     }
                     KeyCode::Char('r') => {
                         if let Some(profile) = active_profile {
-                            if let Some(cmd) = &mut context.commandline {
+                            if let Some(mut cmd) = build_cmd(profile, true) {
                                 info!("Launching profile \"{}\": {:?}", profile.display_title(), cmd);
                                 let now = Instant::now();
                                 profile.last_played = Some(Local::now());
@@ -512,14 +512,12 @@ pub fn handle_main_screen_event(
                                     profile.total_playtime.add(profile.last_session_playtime);
                                 if state.screenshot_action != ScreenshotAction::None {
                                     let screenshots_folder = get_screenshots_folder(
-                                        context,
                                         profile.sourceport.as_ref().unwrap(),
                                     )
                                     .unwrap();
                                     match state.screenshot_mode {
                                         ScreenshotMode::SingleFolder => {
                                             copy_screenshots(
-                                                context,
                                                 screenshots_folder,
                                                 &state.screenshot_folder,
                                                 profile.last_played.unwrap(),
@@ -529,7 +527,6 @@ pub fn handle_main_screen_event(
                                         }
                                         ScreenshotMode::FolderPerProfile => {
                                             copy_screenshots(
-                                                context,
                                                 screenshots_folder,
                                                 PathBuf::from(&state.screenshot_folder)
                                                     .join(profile.display_title()),
@@ -571,7 +568,7 @@ pub fn handle_main_screen_event(
                     }
                     KeyCode::Char('s') if profiles_count > 0 => {
                         cd_to_path_or_home(
-                            &mut context.file_explorer,
+                            &mut state.file_explorer,
                             active_profile
                                 .and_then(|p| p.sourceport.as_ref())
                                 .or(state.last_sourceport_path.as_ref())
@@ -581,7 +578,7 @@ pub fn handle_main_screen_event(
                     }
                     KeyCode::Char('i') if profiles_count > 0 => {
                         cd_to_path_or_home(
-                            &mut context.file_explorer,
+                            &mut state.file_explorer,
                             active_profile
                                 .and_then(|p| p.iwad.as_ref())
                                 .or(state.last_iwad_path.as_ref())
@@ -592,7 +589,7 @@ pub fn handle_main_screen_event(
                     KeyCode::Char('f') if profiles_count > 0 => {
                         if k.modifiers.contains(KeyModifiers::ALT) {
                             cd_to_path_or_home(
-                                &mut context.file_explorer,
+                                &mut state.file_explorer,
                                 state.screenshot_folder.clone().into(),
                             );
                             state.active_screen = Screen::ScreenshotFolderPicker;
@@ -601,9 +598,9 @@ pub fn handle_main_screen_event(
                         }
                     }
                     KeyCode::Char('u') if profiles_count > 0 => {
-                        context.proton_runners = find_installed_proton_runners();
+                        state.proton_runners = find_installed_proton_runners();
                         if let Some(profile) = &active_profile {
-                            state.active_proton_idx = context
+                            state.active_proton_idx = state
                                 .proton_runners
                                 .iter()
                                 .enumerate()
@@ -624,9 +621,13 @@ pub fn handle_main_screen_event(
                         if k.modifiers.contains(KeyModifiers::ALT) {
                             state.color_scheme = toggle_color_scheme(state.color_scheme);
                         } else {
-                            if let Some(cmd) = context.commandline.as_ref() {
+                            if let Some(cmd) = active_profile.as_deref().and_then(|p| build_cmd(p, true)) {
                                 state.just_copied_commandline = true;
-                                context.clipboard.set_text(format!("{:?}", cmd)).unwrap();
+                                state
+                                    .clipboard
+                                    .get_or_insert_with(|| Clipboard::new().unwrap())
+                                    .set_text(format!("{:?}", cmd))
+                                    .unwrap();
                             }
                         }
                     }

@@ -11,7 +11,7 @@ use ratatui::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Context, State,
+    State,
     helpers::{
         cd_to_path_or_home, jump_to_letter, jump_to_next_file, try_open_folder, wrap_index_offset,
     },
@@ -26,12 +26,12 @@ pub enum FileManagerScreen {
     ModifyFile,
 }
 
-pub fn render_file_manager_screen(state: &State, context: &Context, frame: &mut Frame) {
+pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
     let [main_area, hints_area] = Layout::vertical([Fill(1), Length(1)]).areas(frame.area());
     render_hints(
         frame,
         hints_area,
-        &context.theme,
+        &state.theme,
         &[
             &[
                 ("Up/Down, J/K, Tab", "Navigate"),
@@ -42,22 +42,22 @@ pub fn render_file_manager_screen(state: &State, context: &Context, frame: &mut 
         ],
     );
     let files_block = Block::bordered()
-        .border_style(context.theme.block_border)
+        .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(" Files ".set_style(context.theme.block_header));
+        .title(" Files ".set_style(state.theme.block_header));
     let files_inner_area = files_block.inner(main_area);
     let active_profile = &state.profiles[state.active_profile_idx];
     let files_list = List::new(active_profile.files.clone())
-        .style(context.theme.profile_secondary)
-        .highlight_style(context.theme.profile_primary)
+        .style(state.theme.profile_secondary)
+        .highlight_style(state.theme.profile_primary)
         .highlight_symbol("> ");
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
     frame.render_widget(files_block, main_area);
     frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);
 }
 
-pub fn handle_file_manager_event(event: &Event, mut state: &mut State, context: &mut Context) {
-    let path = context.file_explorer.current().path.display().to_string();
+pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
+    let path = state.file_explorer.current().path.display().to_string();
     let active_profile = &mut state.profiles[state.active_profile_idx];
     let active_file = active_profile
         .files
@@ -92,7 +92,7 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State, context: 
                     };
                 }
                 KeyCode::Char('a') => {
-                    cd_to_path_or_home(&mut context.file_explorer, active_file);
+                    cd_to_path_or_home(&mut state.file_explorer, active_file);
                     state.active_file_manager_screen = FileManagerScreen::AddFile;
                 }
                 KeyCode::Char('d') => {
@@ -104,20 +104,20 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State, context: 
                     }
                 }
                 KeyCode::Char('e') => {
-                    cd_to_path_or_home(&mut context.file_explorer, active_file);
+                    cd_to_path_or_home(&mut state.file_explorer, active_file);
                     state.active_file_manager_screen = FileManagerScreen::ModifyFile
                 }
                 _ => {}
             },
             FileManagerScreen::AddFile => match k.code {
                 KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
-                    jump_to_letter(&mut context.file_explorer, c);
+                    jump_to_letter(&mut state.file_explorer, c);
                 }
                 KeyCode::Esc | KeyCode::Char('q') => {
                     state.active_file_manager_screen = FileManagerScreen::Main
                 }
                 KeyCode::Enter => {
-                    if !try_open_folder(&mut context.file_explorer) {
+                    if !try_open_folder(&mut state.file_explorer) {
                         active_profile.files.push(path.clone());
                         state.active_file_idx = active_profile.files.len() - 1;
                         state.last_file_path = Some(path);
@@ -125,28 +125,28 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State, context: 
                     }
                 }
                 KeyCode::Tab => {
-                    jump_to_next_file(&mut context.file_explorer);
+                    jump_to_next_file(&mut state.file_explorer);
                 }
-                _ => context.file_explorer.handle(event).unwrap(),
+                _ => state.file_explorer.handle(event).unwrap(),
             },
             FileManagerScreen::ModifyFile => match k.code {
                 KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
-                    jump_to_letter(&mut context.file_explorer, c);
+                    jump_to_letter(&mut state.file_explorer, c);
                 }
                 KeyCode::Esc | KeyCode::Char('q') => {
                     state.active_file_manager_screen = FileManagerScreen::Main
                 }
                 KeyCode::Enter => {
-                    if !try_open_folder(&mut context.file_explorer) {
+                    if !try_open_folder(&mut state.file_explorer) {
                         active_profile.files[state.active_file_idx] = path.clone();
                         state.last_file_path = Some(path);
                         state.active_file_manager_screen = FileManagerScreen::Main;
                     }
                 }
                 KeyCode::Tab => {
-                    jump_to_next_file(&mut context.file_explorer);
+                    jump_to_next_file(&mut state.file_explorer);
                 }
-                _ => context.file_explorer.handle(event).unwrap(),
+                _ => state.file_explorer.handle(event).unwrap(),
             },
         },
         _ => {}
