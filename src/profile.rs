@@ -23,15 +23,11 @@ impl ToString for WrapperMode {
 #[serde(default)]
 pub struct Profile {
     pub title: Option<String>,
-    /// Persisted so the list can show it before `invalidate` scans the files,
-    /// which only happens once a profile is selected. Otherwise every profile's WADs
-    /// would need scanning on startup.
+    /// Persisted so the list can show titles without scanning every profile's WADs on startup.
     pub computed_title: String,
     pub sourceport: Option<String>,
     pub iwad: Option<String>,
     pub files: Vec<String>,
-    /// Confirmed to run without any files; cleared once files are added.
-    pub is_vanilla: bool,
     pub created_at: DateTime<Local>,
     pub last_played: Option<DateTime<Local>>,
     pub total_playtime: Duration,
@@ -51,9 +47,6 @@ pub struct Profile {
 impl Profile {
     pub fn invalidate(&mut self) {
         let (file, wad) = find_primary_game_file(&self.files);
-        if !self.files.is_empty() {
-            self.is_vanilla = false;
-        }
         self.computed_title = if let Some(file) = &file {
             file_stem(file).to_string()
         } else if self.files.is_empty() {
@@ -109,7 +102,6 @@ impl Profile {
     }
 }
 
-/// Splits shell-style, falling back to whitespace splitting on unbalanced quotes.
 fn split_args(input: &str) -> Vec<String> {
     shlex::split(input).unwrap_or_else(|| input.split_whitespace().map(String::from).collect())
 }
@@ -129,7 +121,6 @@ fn file_stem(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-/// Falls back to the file stem for unrecognized IWADs.
 fn iwad_game_name(iwad: &str) -> String {
     let stem = file_stem(iwad);
     match stem.to_ascii_lowercase().as_str() {

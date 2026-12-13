@@ -77,11 +77,11 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         // Profiles can only be reordered with manual sorting
         let nav_hints: &[(&str, &str)] = if state.profile_ordering == ProfileSorting::Manual {
             &[
-                ("Up/Down, J/K, Tab", "Navigate"),
-                ("Shift+Navigate", "Reorder"),
+                ("Up/Down, W/S, J/K, Tab", "Navigate"),
+                ("Ctrl+Navigate", "Reorder"),
             ]
         } else {
-            &[("Up/Down, J/K, Tab", "Navigate")]
+            &[("Up/Down, W/S, J/K, Tab", "Navigate")]
         };
         render_hints(
             frame,
@@ -161,7 +161,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " S: "
+            " 1: "
                 .set_style(state.theme.block_header)
                 .fg(state.theme.hotkey_fg),
             "Sourceport ".set_style(state.theme.block_header),
@@ -184,7 +184,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " I: "
+            " 2: "
                 .set_style(state.theme.block_header)
                 .fg(state.theme.hotkey_fg),
             "IWAD ".set_style(state.theme.block_header),
@@ -207,7 +207,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " F: "
+            " 3: "
                 .set_style(state.theme.block_header)
                 .fg(state.theme.hotkey_fg),
             "Files ".set_style(state.theme.block_header),
@@ -467,9 +467,6 @@ pub fn handle_main_screen_event(
                         }
                     }
                     (Confirmation::EmptyRun, KeyCode::Enter) => {
-                        if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
-                            profile.is_vanilla = true;
-                        }
                         run_active_profile(state, terminal);
                     }
                     _ => {}
@@ -483,14 +480,10 @@ pub fn handle_main_screen_event(
                         handle_profile_nav(&mut state, 1);
                     }
                     KeyCode::BackTab /* Shift+Tab */ => {
-                        if state.profile_ordering == ProfileSorting::Manual {
-                            handle_profile_swap(&mut state, 1);
-                        } else {
-                            handle_profile_nav(&mut state, 1);
-                        }
+                        handle_profile_nav(&mut state, -1);
                     }
-                    KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
-                        if k.modifiers.contains(KeyModifiers::SHIFT)
+                    KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') => {
+                        if k.modifiers.contains(KeyModifiers::CONTROL)
                             && state.profile_ordering == ProfileSorting::Manual
                         {
                             handle_profile_swap(&mut state, -1);
@@ -498,8 +491,8 @@ pub fn handle_main_screen_event(
                             handle_profile_nav(&mut state, -1);
                         }
                     }
-                    KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
-                        if k.modifiers.contains(KeyModifiers::SHIFT)
+                    KeyCode::Down | KeyCode::Char('s') | KeyCode::Char('j') => {
+                        if k.modifiers.contains(KeyModifiers::CONTROL)
                             && state.profile_ordering == ProfileSorting::Manual
                         {
                             handle_profile_swap(&mut state, 1);
@@ -511,7 +504,8 @@ pub fn handle_main_screen_event(
                         if let Some(profile) = active_profile
                             && build_cmd(profile, true).is_some()
                         {
-                            if profile.files.is_empty() && !profile.is_vanilla {
+                            // Hints new users that files are added separately, not after Enter
+                            if profile.files.is_empty() && profile.last_played.is_none() {
                                 state.pending_confirmation = Some(Confirmation::EmptyRun);
                             } else {
                                 run_active_profile(state, terminal);
@@ -542,7 +536,7 @@ pub fn handle_main_screen_event(
                             state.title_input = Some(TextInput::new(profile.display_title()));
                         }
                     }
-                    KeyCode::Char('s') if profiles_count > 0 => {
+                    KeyCode::Char('1') if profiles_count > 0 => {
                         cd_to_path_or_home(
                             &mut state.file_explorer,
                             active_profile
@@ -552,7 +546,7 @@ pub fn handle_main_screen_event(
                         );
                         state.active_screen = Screen::SourceportPicker;
                     }
-                    KeyCode::Char('i') if profiles_count > 0 => {
+                    KeyCode::Char('2') if profiles_count > 0 => {
                         cd_to_path_or_home(
                             &mut state.file_explorer,
                             active_profile
@@ -562,16 +556,17 @@ pub fn handle_main_screen_event(
                         );
                         state.active_screen = Screen::IwadPicker;
                     }
-                    KeyCode::Char('f') if profiles_count > 0 => {
-                        if k.modifiers.contains(KeyModifiers::ALT) {
-                            cd_to_path_or_home(
-                                &mut state.file_explorer,
-                                state.screenshot_folder.clone().into(),
-                            );
-                            state.active_screen = Screen::ScreenshotFolderPicker;
-                        } else {
-                            state.active_screen = Screen::FileManager;
-                        }
+                    KeyCode::Char('f')
+                        if k.modifiers.contains(KeyModifiers::ALT) && profiles_count > 0 =>
+                    {
+                        cd_to_path_or_home(
+                            &mut state.file_explorer,
+                            state.screenshot_folder.clone().into(),
+                        );
+                        state.active_screen = Screen::ScreenshotFolderPicker;
+                    }
+                    KeyCode::Char('3') if profiles_count > 0 => {
+                        state.active_screen = Screen::FileManager;
                     }
                     KeyCode::Char('u') if profiles_count > 0 => {
                         state.proton_runners = find_installed_proton_runners();

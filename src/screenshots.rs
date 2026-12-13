@@ -16,7 +16,6 @@ static IMAGE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(png|j
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ScreenshotAction {
     #[default]
-    /// Do nothing
     None,
     /// Move screenshots from sourceport folder to user-specified one
     Move,

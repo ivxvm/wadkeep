@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     State,
     helpers::{
-        cd_to_path_or_home, jump_to_letter, jump_to_next_file, try_open_folder, wrap_index_offset,
+        cd_to_path_or_home, handle_file_explorer_event, jump_to_letter, try_open_folder,
+        wrap_index_offset,
     },
     screens::{Screen, render_hints},
 };
@@ -34,8 +35,8 @@ pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
         &state.theme,
         &[
             &[
-                ("Up/Down, J/K, Tab", "Navigate"),
-                ("Shift+Navigate", "Reorder"),
+                ("Up/Down, W/S, J/K, Tab", "Navigate"),
+                ("Ctrl+Navigate", "Reorder"),
             ],
             &[("A", "Add"), ("E", "Edit"), ("D", "Delete")],
             &[("Esc, Q", "Back")],
@@ -75,17 +76,17 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                     handle_file_manager_nav(&mut state, 1);
                 }
                 KeyCode::BackTab /* Shift+Tab */ => {
-                    handle_file_manager_swap(&mut state, 1);
+                    handle_file_manager_nav(&mut state, -1);
                 }
-                KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
-                    if k.modifiers.contains(KeyModifiers::SHIFT) {
+                KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') => {
+                    if k.modifiers.contains(KeyModifiers::CONTROL) {
                         handle_file_manager_swap(&mut state, -1);
                     } else {
                         handle_file_manager_nav(&mut state, -1);
                     };
                 }
-                KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
-                    if k.modifiers.contains(KeyModifiers::SHIFT) {
+                KeyCode::Down | KeyCode::Char('s') | KeyCode::Char('j') => {
+                    if k.modifiers.contains(KeyModifiers::CONTROL) {
                         handle_file_manager_swap(&mut state, 1);
                     } else {
                         handle_file_manager_nav(&mut state, 1);
@@ -124,10 +125,7 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                         state.active_file_manager_screen = FileManagerScreen::Main;
                     }
                 }
-                KeyCode::Tab => {
-                    jump_to_next_file(&mut state.file_explorer);
-                }
-                _ => state.file_explorer.handle(event).unwrap(),
+                _ => handle_file_explorer_event(&mut state.file_explorer, event),
             },
             FileManagerScreen::ModifyFile => match k.code {
                 KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
@@ -143,10 +141,7 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                         state.active_file_manager_screen = FileManagerScreen::Main;
                     }
                 }
-                KeyCode::Tab => {
-                    jump_to_next_file(&mut state.file_explorer);
-                }
-                _ => state.file_explorer.handle(event).unwrap(),
+                _ => handle_file_explorer_event(&mut state.file_explorer, event),
             },
         },
         _ => {}

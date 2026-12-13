@@ -187,11 +187,8 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                             state.active_screen = Screen::Main;
                         }
                     }
-                    KeyCode::Tab => {
-                        jump_to_next_file(&mut state.file_explorer);
-                    }
                     _ => {
-                        state.file_explorer.handle(event).unwrap();
+                        handle_file_explorer_event(&mut state.file_explorer, event);
                     }
                 }
             }

@@ -1,5 +1,6 @@
+use crossterm::event::{Event, KeyCode, KeyModifiers};
 use log::warn;
-use ratatui_explorer::FileExplorer;
+use ratatui_explorer::{FileExplorer, Input};
 
 pub fn wrap_index_offset(index: usize, offset: i32, total: usize) -> usize {
     let new_idx = (index as i32) + offset;
@@ -43,11 +44,6 @@ pub fn jump_to_letter(file_explorer: &mut FileExplorer, letter: char) {
     }
 }
 
-pub fn jump_to_next_file(file_explorer: &mut FileExplorer) {
-    file_explorer
-        .set_selected_idx((file_explorer.selected_idx() + 1) % file_explorer.files().len());
-}
-
 pub fn try_open_folder(file_explorer: &mut FileExplorer) -> bool {
     if file_explorer.current().is_dir {
         file_explorer
@@ -56,4 +52,20 @@ pub fn try_open_folder(file_explorer: &mut FileExplorer) -> bool {
     } else {
         false
     }
+}
+
+/// Adds W/S and Tab/Shift+Tab to the explorer's own Up/Down bindings.
+pub fn handle_file_explorer_event(file_explorer: &mut FileExplorer, event: &Event) {
+    let input = match event {
+        Event::Key(k) if k.code == KeyCode::Tab => Input::Down,
+        Event::Key(k) if k.code == KeyCode::BackTab /* Shift+Tab */ => Input::Up,
+        Event::Key(k) if k.modifiers == KeyModifiers::NONE && k.code == KeyCode::Char('w') => {
+            Input::Up
+        }
+        Event::Key(k) if k.modifiers == KeyModifiers::NONE && k.code == KeyCode::Char('s') => {
+            Input::Down
+        }
+        _ => event.into(),
+    };
+    file_explorer.handle(input).unwrap();
 }
