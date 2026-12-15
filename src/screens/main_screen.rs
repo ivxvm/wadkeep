@@ -1,7 +1,7 @@
 use arboard::Clipboard;
 use chrono::prelude::*;
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
-use log::{info, warn};
+use log::{error, info, warn};
 use ratatui::{
     DefaultTerminal, Frame,
     layout::{
@@ -684,27 +684,34 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
             );
         }
         if state.screenshot_action != ScreenshotAction::None {
-            let screenshots_folder =
-                get_screenshots_folder(profile.sourceport.as_ref().unwrap()).unwrap();
-            match state.screenshot_mode {
-                ScreenshotMode::SingleFolder => {
-                    copy_screenshots(
-                        screenshots_folder,
-                        &state.screenshot_folder,
-                        started_at_local,
-                        state.screenshot_action == ScreenshotAction::Move,
-                    )
-                    .unwrap();
-                }
+            let target_folder = match state.screenshot_mode {
+                ScreenshotMode::SingleFolder => PathBuf::from(&state.screenshot_folder),
                 ScreenshotMode::PerProfile => {
-                    copy_screenshots(
-                        screenshots_folder,
-                        PathBuf::from(&state.screenshot_folder).join(profile.display_title()),
+                    PathBuf::from(&state.screenshot_folder).join(profile.display_title())
+                }
+            };
+            match profile
+                .sourceport
+                .as_deref()
+                .and_then(get_screenshots_folder)
+            {
+                Some(screenshots_folder) => {
+                    if let Err(e) = copy_screenshots(
+                        &screenshots_folder,
+                        &target_folder,
                         started_at_local,
                         state.screenshot_action == ScreenshotAction::Move,
-                    )
-                    .unwrap();
+                    ) {
+                        error!(
+                            "Failed to transfer screenshots from {:?} to {:?}: {}",
+                            screenshots_folder, target_folder, e
+                        );
+                    }
                 }
+                None => warn!(
+                    "Screenshots folder unknown for profile \"{}\", skipping screenshot transfer",
+                    profile.display_title()
+                ),
             }
         }
         sort_profiles(state);
