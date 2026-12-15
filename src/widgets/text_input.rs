@@ -13,7 +13,11 @@ pub enum TextInputAction {
     Cancel,
 }
 
-/// Single-line text editor. `cursor` is a char index, not a byte index.
+/// Editor for a value with no line breaks,
+/// displayed word-wrapped after optional read-only text.
+///
+/// `cursor` is a char index, not a byte index.
+///
 #[derive(Debug, Default, Clone)]
 pub struct TextInput {
     value: String,
@@ -47,6 +51,13 @@ impl TextInput {
             KeyCode::Delete if self.cursor < len => {
                 self.value.remove(self.byte_index(self.cursor));
             }
+            KeyCode::Char('w') if key.modifiers == KeyModifiers::CONTROL => {
+                let chars: Vec<char> = self.value.chars().take(self.cursor).collect();
+                let start = last_term_start(&chars);
+                let end = self.byte_index(self.cursor);
+                self.value.replace_range(self.byte_index(start)..end, "");
+                self.cursor = start;
+            }
             KeyCode::Char(c)
                 if !key
                     .modifiers
@@ -60,18 +71,54 @@ impl TextInput {
         TextInputAction::None
     }
 
-    /// Renders the input word-wrapped after a read-only `prefix`, with the cursor inside it.
-    pub fn render_after(
+    /// Renders the value word-wrapped after a read-only `prefix` and a space, sharing its
+    /// rows; with an empty `prefix`, the value alone. With `focused`, scrolls to keep the
+    /// cursor visible and places the terminal cursor there.
+    pub fn render(
         &self,
         frame: &mut Frame,
         area: Rect,
         prefix: &[(&str, Style)],
         style: Style,
+        focused: bool,
     ) {
-        let mut segments: Vec<(&str, Style)> = prefix.to_vec();
-        segments.push((&self.value, style));
-        let prefix_len: usize = prefix.iter().map(|(text, _)| text.chars().count()).sum();
-        render_wrapped(frame, area, &segments, Some(prefix_len + self.cursor));
+        let width = area.width as usize;
+        if width == 0 || area.height == 0 {
+            return;
+        }
+        let separator = prefix
+            .iter()
+            .rev()
+            .find(|(text, _)| !text.is_empty())
+            .map(|&(_, prefix_style)| (" ", prefix_style));
+        let chars: Vec<(char, Style)> = prefix
+            .iter()
+            .chain(&separator)
+            .chain([&(self.value.as_str(), style)])
+            .flat_map(|(text, style)| text.chars().map(move |c| (c, *style)))
+            .collect();
+        let cursor = focused.then(|| chars.len() - self.value.chars().count() + self.cursor);
+        let positions = wrap_positions(&chars, width);
+        let row_count = positions.last().map_or(0, |(row, _)| row + 1);
+        let mut rows: Vec<Vec<Span>> = vec![Vec::new(); row_count];
+        for (&(c, style), &(row, _)) in chars.iter().zip(&positions) {
+            match rows[row].last_mut() {
+                Some(span) if span.style == style => span.content.to_mut().push(c),
+                _ => rows[row].push(Span::styled(c.to_string(), style)),
+            }
+        }
+        let scroll = cursor.map_or(0, |i| {
+            positions[i].0.saturating_sub(area.height as usize - 1)
+        });
+        let lines: Vec<Line> = rows.into_iter().map(Line::from).collect();
+        frame.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), area);
+        if let Some(i) = cursor {
+            let (row, col) = positions[i];
+            frame.set_cursor_position(Position::new(
+                area.x + col as u16,
+                area.y + (row - scroll) as u16,
+            ));
+        }
     }
 
     fn byte_index(&self, char_index: usize) -> usize {
@@ -79,45 +126,6 @@ impl TextInput {
             .char_indices()
             .nth(char_index)
             .map_or(self.value.len(), |(i, _)| i)
-    }
-}
-
-/// Word-wraps styled segments into `area`. With `cursor` (a char index into the joined
-/// segments), scrolls to keep it visible and places the terminal cursor there.
-pub fn render_wrapped(
-    frame: &mut Frame,
-    area: Rect,
-    segments: &[(&str, Style)],
-    cursor: Option<usize>,
-) {
-    let width = area.width as usize;
-    if width == 0 || area.height == 0 {
-        return;
-    }
-    let chars: Vec<(char, Style)> = segments
-        .iter()
-        .flat_map(|(text, style)| text.chars().map(move |c| (c, *style)))
-        .collect();
-    let positions = wrap_positions(&chars, width);
-    let row_count = positions.last().map_or(0, |(row, _)| row + 1);
-    let mut rows: Vec<Vec<Span>> = vec![Vec::new(); row_count];
-    for (&(c, style), &(row, _)) in chars.iter().zip(&positions) {
-        match rows[row].last_mut() {
-            Some(span) if span.style == style => span.content.to_mut().push(c),
-            _ => rows[row].push(Span::styled(c.to_string(), style)),
-        }
-    }
-    let scroll = cursor.map_or(0, |i| {
-        positions[i].0.saturating_sub(area.height as usize - 1)
-    });
-    let lines: Vec<Line> = rows.into_iter().map(Line::from).collect();
-    frame.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), area);
-    if let Some(i) = cursor {
-        let (row, col) = positions[i];
-        frame.set_cursor_position(Position::new(
-            area.x + col as u16,
-            area.y + (row - scroll) as u16,
-        ));
     }
 }
 
@@ -153,4 +161,65 @@ fn wrap_positions(chars: &[(char, Style)], width: usize) -> Vec<(usize, usize)> 
     }
     positions.push((row, col));
     positions
+}
+
+/// Where Ctrl+W starts deleting: the last term's opening quote if it has one, else the
+/// term's start, plus one whitespace char before it. Trailing whitespace counts as part of
+/// the term, and whitespace inside quotes doesn't split terms.
+fn last_term_start(chars: &[char]) -> usize {
+    let mut term_start = 0;
+    let mut quote_start = None;
+    let mut open_quote = None;
+    let mut after_space = true;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match open_quote {
+            Some(q) if c == q => open_quote = None,
+            Some('"') if c == '\\' => i += 1, // Escaped char inside double quotes
+            Some(_) => {}
+            None if c.is_whitespace() => after_space = true,
+            None => {
+                if after_space {
+                    (term_start, quote_start, after_space) = (i, None, false);
+                }
+                match c {
+                    '"' | '\'' => (open_quote, quote_start) = (Some(c), Some(i)),
+                    '\\' => i += 1,
+                    _ => {}
+                }
+            }
+        }
+        i += 1;
+    }
+    let start = quote_start.unwrap_or(term_start);
+    if start > 0 && chars[start - 1].is_whitespace() {
+        start - 1
+    } else {
+        start
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn delete_last_term(text: &str) -> String {
+        let chars: Vec<char> = text.chars().collect();
+        chars[..last_term_start(&chars)].iter().collect()
+    }
+
+    #[test]
+    fn last_term_start_finds_term_boundaries() {
+        assert_eq!(delete_last_term(""), "");
+        assert_eq!(delete_last_term("abc"), "");
+        assert_eq!(delete_last_term("a bc"), "a");
+        assert_eq!(delete_last_term("a bc  "), "a");
+        assert_eq!(delete_last_term("a \"b c\""), "a");
+        assert_eq!(delete_last_term("a \"b c"), "a");
+        assert_eq!(delete_last_term("a --opt=\"b c\""), "a --opt=");
+        assert_eq!(delete_last_term("a 'b \" c'"), "a");
+        assert_eq!(delete_last_term("a \"b \\\" c\""), "a");
+        assert_eq!(delete_last_term("a b\\ c"), "a");
+    }
 }

@@ -6,7 +6,7 @@ use ratatui::{
     DefaultTerminal, Frame,
     layout::{
         Constraint::{Fill, Length},
-        Layout, Rect,
+        Layout,
     },
     style::{Styled, Stylize},
     text::{Line, Text},
@@ -27,7 +27,7 @@ use crate::{
     screens::{Confirmation, Screen, hint_spans, render_confirmation, render_hints},
     screenshots::*,
     theme::ThemeType,
-    widgets::text_input::{TextInput, TextInputAction, render_wrapped},
+    widgets::text_input::{TextInput, TextInputAction},
 };
 
 const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
@@ -117,18 +117,16 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     frame.render_widget(profiles_block, profiles_area);
     frame.render_stateful_widget(profiles_list, profiles_inner_area, &mut profiles_list_state);
     if let Some(input) = &state.title_input {
+        // TODO: paginate profiles; then the row is the index within the page, without offset()
         let row = state
             .active_profile_idx
-            .saturating_sub(profiles_list_state.offset()) as u16;
-        let symbol_width = HIGHLIGHT_SYMBOL.len() as u16;
-        if row < profiles_inner_area.height && symbol_width < profiles_inner_area.width {
-            let input_area = Rect::new(
-                profiles_inner_area.x + symbol_width,
-                profiles_inner_area.y + row,
-                profiles_inner_area.width - symbol_width,
-                1,
-            );
-            input.render_after(frame, input_area, &[], state.theme.profile_primary);
+            .saturating_sub(profiles_list_state.offset());
+        if let Some(row_area) = profiles_inner_area.rows().nth(row) {
+            let [_, input_area] = row_area.layout(&Layout::horizontal([
+                Length(HIGHLIGHT_SYMBOL.len() as u16),
+                Fill(1),
+            ]));
+            input.render(frame, input_area, &[], state.theme.profile_primary, true);
         }
     }
 
@@ -329,23 +327,23 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .and_then(|p| p.build_cmd(false))
         .map(|c| format!("{:?}", c))
         .unwrap_or_default();
-    let extra_args = active_profile.and_then(|p| p.extra_args.as_deref());
-    let separator = if base_commandline.is_empty() { "" } else { " " };
-    let base_style = state.theme.commandline_preview;
-    let extra_style = state.theme.option_primary;
     match &state.extra_args_input {
-        Some(input) => input.render_after(
+        Some(input) => input.render(
             frame,
             commandline_inner_area,
-            &[(&base_commandline, base_style), (separator, base_style)],
-            extra_style,
+            &[(base_commandline.as_str(), state.theme.commandline_preview)],
+            state.theme.option_primary,
+            true,
         ),
         None => {
-            let mut segments = vec![(base_commandline.as_str(), base_style)];
-            if let Some(extra_args) = extra_args {
-                segments.extend([(separator, base_style), (extra_args, extra_style)]);
-            }
-            render_wrapped(frame, commandline_inner_area, &segments, None);
+            let extra_args = active_profile.and_then(|p| p.extra_args.as_deref());
+            TextInput::new(extra_args.unwrap_or_default()).render(
+                frame,
+                commandline_inner_area,
+                &[(base_commandline.as_str(), state.theme.commandline_preview)],
+                state.theme.option_primary,
+                false,
+            );
         }
     }
 
