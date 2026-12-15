@@ -6,7 +6,7 @@ use crossterm::{
     execute,
 };
 use log::warn;
-use ratatui::DefaultTerminal;
+use ratatui::{DefaultTerminal, text::Span};
 use ratatui_explorer::{FileExplorer, FileExplorerBuilder, Input};
 use std::{cmp::Ordering, io::stdout};
 
@@ -132,6 +132,26 @@ pub fn restore_terminal() {
     ratatui::restore();
 }
 
+/// Shortens `path` to fit `max_width` columns by replacing leading directories with `...`,
+/// keeping as many trailing components as fit. The file name is always kept whole.
+pub fn ellipsize_path(path: &str, max_width: usize) -> String {
+    let width = |s: &str| Span::raw(s).width();
+    if width(path) <= max_width {
+        return path.to_string();
+    }
+    const ELLIPSIS: &str = "...";
+    let mut components = path.trim_end_matches('/').rsplit('/');
+    let mut suffix = components.next().unwrap_or_default().to_string();
+    for component in components {
+        let candidate = format!("{component}/{suffix}");
+        if width(ELLIPSIS) + 1 + width(&candidate) > max_width {
+            break;
+        }
+        suffix = candidate;
+    }
+    format!("{ELLIPSIS}/{suffix}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,5 +189,17 @@ mod tests {
                 "map10.wad"
             ]
         );
+    }
+
+    #[test]
+    fn ellipsize_path_keeps_trailing_components_that_fit() {
+        let p = "/home/ivxvm/games/crispy-heretic-7.2.0-win64/crispy-heretic.exe";
+        assert_eq!(ellipsize_path(p, 100), p);
+        assert_eq!(
+            ellipsize_path(p, 50),
+            ".../crispy-heretic-7.2.0-win64/crispy-heretic.exe"
+        );
+        assert_eq!(ellipsize_path(p, 30), ".../crispy-heretic.exe");
+        assert_eq!(ellipsize_path(p, 5), ".../crispy-heretic.exe");
     }
 }

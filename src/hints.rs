@@ -30,7 +30,7 @@ enum HintsMode {
     TwoRows,
     /// Keys only, each in its own column, so they spread evenly
     Compact,
-    /// Keys only, on two rows each spread evenly, split to keep the wider row narrowest
+    /// Keys only, on two rows each spread evenly, split where the top row first gets at least as wide
     CompactTwoRows,
 }
 
@@ -79,10 +79,11 @@ impl HintsMode {
             ],
             Self::Compact => vec![items],
             Self::CompactTwoRows => {
+                // Most balanced split with the top row no narrower, so leading keys stay on top
                 let split = (1..items.len())
-                    .min_by_key(|&i| {
+                    .find(|&i| {
                         let (top, bottom) = items.split_at(i);
-                        self.total_width(top).max(self.total_width(bottom))
+                        self.total_width(top) >= self.total_width(bottom)
                     })
                     .unwrap_or(items.len());
                 let (top, bottom) = items.split_at(split);

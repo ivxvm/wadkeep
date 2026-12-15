@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     State,
     helpers::{
-        cd_to_path_or_home, handle_file_explorer_event, jump_to_letter, try_open_folder,
-        wrap_index_offset,
+        cd_to_path_or_home, ellipsize_path, handle_file_explorer_event, jump_to_letter,
+        try_open_folder, wrap_index_offset,
     },
     hints::{render_hints, split_off_hints},
     screens::{Confirmation, Screen, render_confirmation},
@@ -28,7 +28,7 @@ pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
     let file_hints: &[(&str, &str)] = if state.profiles[state.active_profile_idx].files.is_empty() {
         &[("A", "Add")]
     } else {
-        &[("A", "Add"), ("D", "Delete"), ("E", "Edit")]
+        &[("A", "Add"), ("E", "Edit"), ("D", "Delete")]
     };
     let hints: &[&[(&str, &str)]] = match state.pending_confirmation {
         Some(_) => &[],
@@ -52,10 +52,17 @@ pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
         .title(" Files ".set_style(state.theme.block_header));
     let files_inner_area = files_block.inner(main_area);
     let active_profile = &state.profiles[state.active_profile_idx];
-    let files_list = List::new(active_profile.files.clone())
-        .style(state.theme.profile_secondary)
-        .highlight_style(state.theme.profile_primary)
-        .highlight_symbol("> ");
+    const HIGHLIGHT_SYMBOL: &str = "> ";
+    let path_width = (files_inner_area.width as usize).saturating_sub(HIGHLIGHT_SYMBOL.len());
+    let files_list = List::new(
+        active_profile
+            .files
+            .iter()
+            .map(|f| ellipsize_path(f, path_width)),
+    )
+    .style(state.theme.profile_secondary)
+    .highlight_style(state.theme.profile_primary)
+    .highlight_symbol(HIGHLIGHT_SYMBOL);
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
     frame.render_widget(files_block, main_area);
     frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);

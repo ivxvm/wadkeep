@@ -21,7 +21,10 @@ use std::{
 
 use crate::{
     State,
-    helpers::{cd_to_path_or_home, cycle, init_terminal, restore_terminal, wrap_index_offset},
+    helpers::{
+        cd_to_path_or_home, cycle, ellipsize_path, init_terminal, restore_terminal,
+        wrap_index_offset,
+    },
     hints::{hint_spans, render_hints, split_off_hints},
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::main_layout::{MainLayout, SECTION_CHROME},
@@ -158,13 +161,17 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let sourceport_path = active_profile
         .and_then(|p| p.sourceport.clone())
         .unwrap_or(String::new());
+    let sourceport_style = if fs::exists(&sourceport_path).unwrap_or(false) {
+        state.theme.sourceport
+    } else {
+        state.theme.file_error
+    };
     frame.render_widget(sourceport_block, main_layout.sourceport_area);
     frame.render_widget(
-        Text::from(if fs::exists(&sourceport_path).unwrap_or(false) {
-            sourceport_path.set_style(state.theme.sourceport)
-        } else {
-            sourceport_path.set_style(state.theme.file_error)
-        }),
+        Text::from(
+            ellipsize_path(&sourceport_path, sourceport_inner_area.width as usize)
+                .set_style(sourceport_style),
+        ),
         sourceport_inner_area,
     );
 
@@ -181,13 +188,14 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let iwad_path = active_profile
         .and_then(|p| p.iwad.clone())
         .unwrap_or(String::new());
+    let iwad_style = if fs::exists(&iwad_path).unwrap_or(false) {
+        state.theme.file_primary
+    } else {
+        state.theme.file_error
+    };
     frame.render_widget(iwad_block, main_layout.iwad_area);
     frame.render_widget(
-        if fs::exists(&iwad_path).unwrap_or(false) {
-            iwad_path.set_style(state.theme.file_primary)
-        } else {
-            iwad_path.set_style(state.theme.file_error)
-        },
+        ellipsize_path(&iwad_path, iwad_inner_area.width as usize).set_style(iwad_style),
         iwad_inner_area,
     );
 
@@ -202,18 +210,19 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         ]));
     let files_inner_area = files_block.inner(main_layout.files_area);
     let files_list = List::new(active_profile_files.into_iter().map(|f| {
-        if fs::exists(&f).unwrap_or(false) {
+        let style = if fs::exists(&f).unwrap_or(false) {
             if active_profile
                 .and_then(|p| p.primary_file.as_ref())
                 .map_or(false, |pf| pf == &f)
             {
-                f.set_style(state.theme.file_primary)
+                state.theme.file_primary
             } else {
-                f.set_style(state.theme.file_secondary)
+                state.theme.file_secondary
             }
         } else {
-            f.set_style(state.theme.file_error)
-        }
+            state.theme.file_error
+        };
+        ellipsize_path(&f, files_inner_area.width as usize).set_style(style)
     }));
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
     frame.render_widget(files_block, main_layout.files_area);
@@ -353,6 +362,9 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             " Options ".set_style(state.theme.block_header),
         ]));
     frame.render_widget(&options_block, main_layout.options_area);
+    const SCREENSHOT_FOLDER_LABEL: &str = "Screenshot folder:  ";
+    let screenshot_folder_width = (options_block.inner(main_layout.options_area).width as usize)
+        .saturating_sub("Alt+F: ".len() + SCREENSHOT_FOLDER_LABEL.len());
     frame.render_widget(
         List::new(vec![
             Line::from(vec![
@@ -390,8 +402,9 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             } else {
                 Line::from(vec![
                     "Alt+F: ".fg(state.theme.hotkey_fg),
-                    "Screenshot folder:  ".into(),
-                    format!("{}", state.screenshot_folder).set_style(state.theme.option_primary),
+                    SCREENSHOT_FOLDER_LABEL.into(),
+                    ellipsize_path(&state.screenshot_folder, screenshot_folder_width)
+                        .set_style(state.theme.option_primary),
                 ])
             },
         ]),
