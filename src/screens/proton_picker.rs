@@ -1,10 +1,6 @@
 use crossterm::event::{Event, KeyCode, KeyEventKind};
 use ratatui::{
     Frame,
-    layout::{
-        Constraint::{Fill, Length},
-        Layout,
-    },
     style::{Styled, Stylize},
     widgets::{Block, List, ListState, Padding},
 };
@@ -13,21 +9,18 @@ use std::{fs, path::PathBuf};
 use crate::{
     State,
     helpers::wrap_index_offset,
-    screens::{Screen, render_hints},
+    hints::{render_hints, split_off_hints},
+    screens::Screen,
 };
 
 pub fn render_proton_picker_screen(state: &State, frame: &mut Frame) {
-    let [main_area, hints_area] = Layout::vertical([Fill(1), Length(1)]).areas(frame.area());
-    render_hints(
-        frame,
-        hints_area,
-        &state.theme,
-        &[
-            &[("Up/Down, J/K, Tab", "Navigate")],
-            &[("Enter", "Select")],
-            &[("Esc, Q", "Back")],
-        ],
-    );
+    let hints: &[&[(&str, &str)]] = &[
+        &[("Up/Down, J/K, Tab", "Navigate")],
+        &[("Enter", "Select")],
+        &[("Esc, Q", "Back")],
+    ];
+    let [main_area, hints_area] = split_off_hints(frame.area(), hints);
+    render_hints(frame, hints_area, &state.theme, hints);
     let protons_list = List::new(
         state
             .proton_runners

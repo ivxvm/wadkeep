@@ -1,10 +1,6 @@
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::{
     Frame,
-    layout::{
-        Constraint::{Fill, Length},
-        Layout,
-    },
     style::Styled,
     widgets::{Block, List, ListState, Padding},
 };
@@ -16,7 +12,8 @@ use crate::{
         cd_to_path_or_home, handle_file_explorer_event, jump_to_letter, try_open_folder,
         wrap_index_offset,
     },
-    screens::{Confirmation, Screen, render_confirmation, render_hints},
+    hints::{render_hints, split_off_hints},
+    screens::{Confirmation, Screen, render_confirmation},
 };
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -28,29 +25,26 @@ pub enum FileManagerScreen {
 }
 
 pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
-    let [main_area, hints_area] = Layout::vertical([Fill(1), Length(1)]).areas(frame.area());
-    if let Some(confirmation) = state.pending_confirmation {
-        render_confirmation(frame, hints_area, &state.theme, confirmation);
+    let file_hints: &[(&str, &str)] = if state.profiles[state.active_profile_idx].files.is_empty() {
+        &[("A", "Add")]
     } else {
-        let file_hints: &[(&str, &str)] =
-            if state.profiles[state.active_profile_idx].files.is_empty() {
-                &[("A", "Add")]
-            } else {
-                &[("A", "Add"), ("D", "Delete"), ("E", "Edit")]
-            };
-        render_hints(
-            frame,
-            hints_area,
-            &state.theme,
+        &[("A", "Add"), ("D", "Delete"), ("E", "Edit")]
+    };
+    let hints: &[&[(&str, &str)]] = match state.pending_confirmation {
+        Some(_) => &[],
+        None => &[
             &[
-                &[
-                    ("Up/Down, J/K, Tab", "Navigate"),
-                    ("Ctrl+Navigate", "Reorder"),
-                ],
-                file_hints,
-                &[("Esc, Q", "Back")],
+                ("Up/Down, J/K, Tab", "Navigate"),
+                ("Ctrl+Navigate", "Reorder"),
             ],
-        );
+            file_hints,
+            &[("Esc, Q", "Back")],
+        ],
+    };
+    let [main_area, hints_area] = split_off_hints(frame.area(), hints);
+    match state.pending_confirmation {
+        Some(confirmation) => render_confirmation(frame, hints_area, &state.theme, confirmation),
+        None => render_hints(frame, hints_area, &state.theme, hints),
     }
     let files_block = Block::bordered()
         .border_style(state.theme.block_border)

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{cell::Cell, fs::rename, path::PathBuf};
 
 mod helpers;
+mod hints;
 mod logging;
 mod profile;
 mod screens;

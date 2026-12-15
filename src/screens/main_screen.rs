@@ -22,10 +22,11 @@ use std::{
 use crate::{
     State,
     helpers::{cd_to_path_or_home, cycle, init_terminal, restore_terminal, wrap_index_offset},
+    hints::{hint_spans, render_hints, split_off_hints},
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::main_layout::{MainLayout, SECTION_CHROME},
     screens::proton_picker::find_installed_proton_runners,
-    screens::{Confirmation, Screen, hint_spans, render_confirmation, render_hints},
+    screens::{Confirmation, Screen, render_confirmation},
     screenshots::*,
     theme::ThemeType,
     widgets::text_input::{TextInput, TextInputAction},
@@ -34,8 +35,39 @@ use crate::{
 const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
 
 pub fn render_main_screen(state: &State, frame: &mut Frame) {
-    let toplevel_layout = Layout::vertical([Fill(1), Length(1)]);
-    let [main_area, hints_area] = toplevel_layout.areas(frame.area());
+    let is_editing = state.extra_args_input.is_some() || state.title_input.is_some();
+    let confirmation = state.pending_confirmation.filter(|_| !is_editing);
+    // Profiles can only be reordered with manual sorting
+    let nav_hints: &[(&str, &str)] = if state.profile_ordering == ProfileSorting::Manual {
+        &[
+            ("Arrows, H/J/K/L, Tab", "Navigate"),
+            ("Ctrl+Navigate", "Reorder"),
+        ]
+    } else {
+        &[("Arrows, H/J/K/L, Tab", "Navigate")]
+    };
+    let mut hints: Vec<&[(&str, &str)]> = Vec::new();
+    if is_editing {
+        hints.extend([
+            &[("Left/Right, Home/End", "Move Cursor")][..],
+            &[("Enter", "Save")],
+            &[("Esc", "Cancel")],
+        ]);
+    } else if confirmation.is_none() {
+        hints.push(nav_hints);
+        if state.profiles.is_empty() {
+            hints.push(&[("A", "Add")]);
+        } else {
+            hints.push(&[("Enter", "Run"), ("Space", "Rename")]);
+            hints.push(&[("A", "Add"), ("D", "Delete")]);
+        }
+        hints.push(&[("/", "About"), ("Esc, Q", "Quit")]);
+    }
+    let [main_area, hints_area] = split_off_hints(frame.area(), &hints);
+    match confirmation {
+        Some(confirmation) => render_confirmation(frame, hints_area, &state.theme, confirmation),
+        None => render_hints(frame, hints_area, &state.theme, &hints),
+    }
 
     let active_profile = state.profiles.get(state.active_profile_idx);
     let active_profile_files = active_profile.map(|p| p.files.clone()).unwrap_or_default();
@@ -75,41 +107,6 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     state.profiles_page_size.set(page_size);
     let page_count = state.profiles.len().div_ceil(page_size);
     let page_start = state.active_profile_idx / page_size * page_size;
-
-    let is_editing = state.extra_args_input.is_some() || state.title_input.is_some();
-    if is_editing {
-        render_hints(
-            frame,
-            hints_area,
-            &state.theme,
-            &[
-                &[("Left/Right, Home/End", "Move Cursor")],
-                &[("Enter", "Save")],
-                &[("Esc", "Cancel")],
-            ],
-        );
-    } else if let Some(confirmation) = state.pending_confirmation {
-        render_confirmation(frame, hints_area, &state.theme, confirmation);
-    } else {
-        // Profiles can only be reordered with manual sorting
-        let nav_hints: &[(&str, &str)] = if state.profile_ordering == ProfileSorting::Manual {
-            &[
-                ("Arrows, H/J/K/L, Tab", "Navigate"),
-                ("Ctrl+Navigate", "Reorder"),
-            ]
-        } else {
-            &[("Arrows, H/J/K/L, Tab", "Navigate")]
-        };
-        let mut groups: Vec<&[(&str, &str)]> = vec![nav_hints];
-        if state.profiles.is_empty() {
-            groups.push(&[("A", "Add")]);
-        } else {
-            groups.push(&[("Enter", "Run"), ("Space", "Rename")]);
-            groups.push(&[("A", "Add"), ("D", "Delete")]);
-        }
-        groups.push(&[("/", "About"), ("Esc, Q", "Quit")]);
-        render_hints(frame, hints_area, &state.theme, &groups);
-    }
 
     let profiles_title = if page_count > 1 {
         format!(" Profile [{}/{}] ", page_start / page_size + 1, page_count)
