@@ -168,12 +168,18 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
 
 fn handle_file_manager_nav(state: &mut State, offset: i32) {
     let active_profile = &state.profiles[state.active_profile_idx];
+    if active_profile.files.is_empty() {
+        return;
+    }
     state.active_file_idx =
         wrap_index_offset(state.active_file_idx, offset, active_profile.files.len());
 }
 
 fn handle_file_manager_swap(state: &mut State, offset: i32) {
     let active_profile = &mut state.profiles[state.active_profile_idx];
+    if active_profile.files.is_empty() {
+        return;
+    }
     let new_idx = wrap_index_offset(state.active_file_idx, offset, active_profile.files.len());
     active_profile.files.swap(state.active_file_idx, new_idx);
     state.active_file_idx = new_idx;

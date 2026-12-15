@@ -433,11 +433,14 @@ pub fn handle_main_screen_event(
                 match (confirmation, k.code) {
                     (Confirmation::Delete, KeyCode::Char('d')) => {
                         state.profiles.remove(state.active_profile_idx);
-                        if state.active_profile_idx == state.profiles.len()
-                            && state.active_profile_idx > 0
-                        {
-                            state.active_profile_idx -= 1;
-                        }
+                        // Selection moves up only if the deleted profile was the last one;
+                        // otherwise the next profile takes its index
+                        let offset = if state.active_profile_idx == state.profiles.len() {
+                            -1
+                        } else {
+                            0
+                        };
+                        handle_profile_nav(state, offset);
                     }
                     (Confirmation::EmptyRun, KeyCode::Enter) => {
                         run_active_profile(state, terminal);
@@ -657,6 +660,9 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
 }
 
 fn handle_profile_nav(state: &mut State, offset: i32) {
+    if state.profiles.is_empty() {
+        return;
+    }
     state.active_profile_idx =
         wrap_index_offset(state.active_profile_idx, offset, state.profiles.len());
     let active_profile = &mut state.profiles[state.active_profile_idx];
@@ -666,6 +672,9 @@ fn handle_profile_nav(state: &mut State, offset: i32) {
 }
 
 fn handle_profile_swap(state: &mut State, offset: i32) {
+    if state.profiles.is_empty() {
+        return;
+    }
     let new_idx = wrap_index_offset(state.active_profile_idx, offset, state.profiles.len());
     state.profiles.swap(state.active_profile_idx, new_idx);
     state.active_profile_idx = new_idx;

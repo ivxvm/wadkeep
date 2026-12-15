@@ -51,7 +51,9 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 
 pub fn wrap_index_offset(index: usize, offset: i32, total: usize) -> usize {
     let new_idx = (index as i32) + offset;
-    if new_idx < 0 {
+    if total == 0 {
+        0
+    } else if new_idx < 0 {
         total - 1
     } else if new_idx >= total as i32 {
         0
