@@ -640,6 +640,9 @@ pub fn handle_main_screen_event(
     }
 }
 
+/// Shorter sessions (e.g. crashes, quick config checks) leave playtime stats untouched.
+const MIN_COUNTED_SESSION: Duration = Duration::from_secs(60);
+
 fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
     let Some(profile) = state.profiles.get_mut(state.active_profile_idx) else {
         return;
@@ -650,12 +653,12 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
             profile.display_title(),
             cmd
         );
-        let now = Instant::now();
-        profile.last_played = Some(Local::now());
+        let started_at = Instant::now();
+        let started_at_local = Local::now();
         restore_terminal();
         let status = cmd.spawn().unwrap().wait().unwrap();
-        profile.last_session_playtime = now.elapsed();
-        let playtime = format_playtime(profile.last_session_playtime);
+        let session_playtime = started_at.elapsed();
+        let playtime = format_playtime(session_playtime);
         if status.success() {
             info!(
                 "Profile \"{}\" exited after {}",
@@ -670,7 +673,16 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
                 status
             );
         }
-        profile.total_playtime = profile.total_playtime.add(profile.last_session_playtime);
+        if session_playtime >= MIN_COUNTED_SESSION {
+            profile.last_played = Some(started_at_local);
+            profile.last_session_playtime = session_playtime;
+            profile.total_playtime = profile.total_playtime.add(session_playtime);
+        } else {
+            info!(
+                "Session shorter than {}, not counted",
+                format_playtime(MIN_COUNTED_SESSION)
+            );
+        }
         if state.screenshot_action != ScreenshotAction::None {
             let screenshots_folder =
                 get_screenshots_folder(profile.sourceport.as_ref().unwrap()).unwrap();
@@ -679,7 +691,7 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
                     copy_screenshots(
                         screenshots_folder,
                         &state.screenshot_folder,
-                        profile.last_played.unwrap(),
+                        started_at_local,
                         state.screenshot_action == ScreenshotAction::Move,
                     )
                     .unwrap();
@@ -688,7 +700,7 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
                     copy_screenshots(
                         screenshots_folder,
                         PathBuf::from(&state.screenshot_folder).join(profile.display_title()),
-                        profile.last_played.unwrap(),
+                        started_at_local,
                         state.screenshot_action == ScreenshotAction::Move,
                     )
                     .unwrap();
