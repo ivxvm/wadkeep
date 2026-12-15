@@ -23,6 +23,10 @@ pub enum ScreenshotAction {
     Copy,
 }
 
+impl ScreenshotAction {
+    pub const ALL: [Self; 3] = [Self::None, Self::Move, Self::Copy];
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ScreenshotBehaviour {
     Cwd,
@@ -34,6 +38,10 @@ pub enum ScreenshotMode {
     #[default]
     FolderPerProfile,
     SingleFolder,
+}
+
+impl ScreenshotMode {
+    pub const ALL: [Self; 2] = [Self::FolderPerProfile, Self::SingleFolder];
 }
 
 pub fn get_screenshot_behaviour(sourceport: &str) -> ScreenshotBehaviour {

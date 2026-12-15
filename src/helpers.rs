@@ -62,6 +62,12 @@ pub fn wrap_index_offset(index: usize, offset: i32, total: usize) -> usize {
     }
 }
 
+/// The value after `current` in `all`, wrapping around; the first one if `current` isn't in `all`.
+pub fn cycle<T: Copy + PartialEq>(all: &[T], current: T) -> T {
+    let next = all.iter().position(|&v| v == current).map_or(0, |i| i + 1);
+    all[next % all.len()]
+}
+
 pub fn cd_to_path_or_home(file_explorer: &mut FileExplorer, path: Option<String>) {
     path.and_then(|f| {
         file_explorer
@@ -135,6 +141,15 @@ pub fn restore_terminal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cycle_advances_and_wraps() {
+        let all = [None, Some(1), Some(2)];
+        assert_eq!(cycle(&all, None), Some(1));
+        assert_eq!(cycle(&all, Some(1)), Some(2));
+        assert_eq!(cycle(&all, Some(2)), None);
+        assert_eq!(cycle(&all, Some(9)), None);
+    }
 
     #[test]
     fn natural_cmp_orders_case_insensitively_and_numerically() {

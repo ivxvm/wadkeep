@@ -21,7 +21,7 @@ use std::{
 
 use crate::{
     State,
-    helpers::{cd_to_path_or_home, init_terminal, restore_terminal, wrap_index_offset},
+    helpers::{cd_to_path_or_home, cycle, init_terminal, restore_terminal, wrap_index_offset},
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::proton_picker::find_installed_proton_runners,
     screens::{Confirmation, Screen, hint_spans, render_confirmation, render_hints},
@@ -485,7 +485,7 @@ pub fn handle_main_screen_event(
                     KeyCode::Char('a') => {
                         if k.modifiers.contains(KeyModifiers::ALT) && profiles_count > 0 {
                             state.screenshot_action =
-                                toggle_screenshot_action(state.screenshot_action);
+                                cycle(&ScreenshotAction::ALL, state.screenshot_action);
                         } else {
                             state.profiles.push(create_new_profile(state));
                             state.active_profile_idx = state.profiles.len() - 1;
@@ -496,7 +496,7 @@ pub fn handle_main_screen_event(
                             && profiles_count > 0
                             && state.screenshot_action != ScreenshotAction::None =>
                     {
-                        state.screenshot_mode = toggle_screenshot_mode(state.screenshot_mode);
+                        state.screenshot_mode = cycle(&ScreenshotMode::ALL, state.screenshot_mode);
                     }
                     KeyCode::Char('d') if profiles_count > 0 => {
                         state.pending_confirmation = Some(Confirmation::Delete);
@@ -560,7 +560,7 @@ pub fn handle_main_screen_event(
                     }
                     KeyCode::Char('c') if profiles_count > 0 => {
                         if k.modifiers.contains(KeyModifiers::ALT) {
-                            state.color_scheme = toggle_color_scheme(state.color_scheme);
+                            state.color_scheme = cycle(&ThemeType::ALL, state.color_scheme);
                         } else {
                             if let Some(cmd) =
                                 active_profile.as_deref().and_then(|p| p.build_cmd(true))
@@ -576,18 +576,18 @@ pub fn handle_main_screen_event(
                     }
                     KeyCode::Char('m') if profiles_count > 0 => {
                         if let Some(profile) = &mut active_profile {
-                            profile.mangohud_mode = toggle_wrapper_mode(profile.mangohud_mode);
+                            profile.mangohud_mode = cycle(&WrapperMode::ALL, profile.mangohud_mode);
                         }
                     }
                     KeyCode::Char('p') if profiles_count > 0 => {
                         if let Some(profile) = &mut active_profile {
-                            profile.primerun_mode = toggle_wrapper_mode(profile.primerun_mode);
+                            profile.primerun_mode = cycle(&WrapperMode::ALL, profile.primerun_mode);
                         }
                     }
                     KeyCode::Char('o') if profiles_count > 0 => {
                         if k.modifiers.contains(KeyModifiers::ALT) {
                             state.profile_ordering =
-                                toggle_profile_ordering(state.profile_ordering);
+                                cycle(&ProfileSorting::ALL, state.profile_ordering);
                             sort_profiles(state);
                         }
                     }
@@ -735,44 +735,4 @@ fn format_playtime(duration: Duration) -> String {
     let minutes = duration.as_secs() / 60;
     let hours = minutes / 60;
     format!("{}h {}m", hours, minutes - hours * 60)
-}
-
-fn toggle_wrapper_mode(mode: Option<WrapperMode>) -> Option<WrapperMode> {
-    match mode {
-        None => Some(WrapperMode::Env),
-        Some(WrapperMode::Env) => Some(WrapperMode::Bin),
-        Some(WrapperMode::Bin) => None,
-    }
-}
-
-fn toggle_profile_ordering(mode: ProfileSorting) -> ProfileSorting {
-    match mode {
-        ProfileSorting::Recency => ProfileSorting::Playtime,
-        ProfileSorting::Playtime => ProfileSorting::Manual,
-        ProfileSorting::Manual => ProfileSorting::Recency,
-    }
-}
-
-fn toggle_screenshot_action(mode: ScreenshotAction) -> ScreenshotAction {
-    match mode {
-        ScreenshotAction::None => ScreenshotAction::Move,
-        ScreenshotAction::Move => ScreenshotAction::Copy,
-        ScreenshotAction::Copy => ScreenshotAction::None,
-    }
-}
-
-fn toggle_screenshot_mode(mode: ScreenshotMode) -> ScreenshotMode {
-    match mode {
-        ScreenshotMode::FolderPerProfile => ScreenshotMode::SingleFolder,
-        ScreenshotMode::SingleFolder => ScreenshotMode::FolderPerProfile,
-    }
-}
-
-fn toggle_color_scheme(mode: ThemeType) -> ThemeType {
-    match mode {
-        ThemeType::Native => ThemeType::Alternative,
-        ThemeType::Alternative => ThemeType::BlackAndWhite,
-        ThemeType::BlackAndWhite => ThemeType::Custom,
-        ThemeType::Custom => ThemeType::Native,
-    }
 }

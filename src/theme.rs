@@ -41,6 +41,15 @@ pub enum ThemeType {
     Custom,
 }
 
+impl ThemeType {
+    pub const ALL: [Self; 4] = [
+        Self::Native,
+        Self::Alternative,
+        Self::BlackAndWhite,
+        Self::Custom,
+    ];
+}
+
 pub fn get_theme(theme_type: ThemeType) -> Theme {
     match theme_type {
         ThemeType::BlackAndWhite => Theme {

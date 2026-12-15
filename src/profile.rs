@@ -10,6 +10,11 @@ pub enum WrapperMode {
     Bin,
 }
 
+impl WrapperMode {
+    /// Includes `None` (wrapper disabled), as profiles store `Option<WrapperMode>`.
+    pub const ALL: [Option<Self>; 3] = [None, Some(Self::Env), Some(Self::Bin)];
+}
+
 impl ToString for WrapperMode {
     fn to_string(&self) -> String {
         match self {
@@ -167,6 +172,10 @@ pub enum ProfileSorting {
     Recency,
     Playtime,
     Manual,
+}
+
+impl ProfileSorting {
+    pub const ALL: [Self; 3] = [Self::Recency, Self::Playtime, Self::Manual];
 }
 
 fn file_stem(path: &str) -> &str {
