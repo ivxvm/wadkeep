@@ -1,10 +1,11 @@
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::{
     Frame,
-    style::Styled,
+    style::{Style, Styled},
     widgets::{Block, List, ListState, Padding},
 };
 use serde::{Deserialize, Serialize};
+use std::fs;
 
 use crate::{
     State,
@@ -54,14 +55,21 @@ pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
     let active_profile = &state.profiles[state.active_profile_idx];
     const HIGHLIGHT_SYMBOL: &str = "> ";
     let path_width = (files_inner_area.width as usize).saturating_sub(HIGHLIGHT_SYMBOL.len());
-    let files_list = List::new(
-        active_profile
-            .files
-            .iter()
-            .map(|f| ellipsize_path(f, path_width)),
-    )
-    .style(state.theme.profile_secondary)
-    .highlight_style(state.theme.profile_primary)
+    let files_list = List::new(active_profile.files.iter().map(|f| {
+        let style = if !fs::exists(f).unwrap_or(false) {
+            state.theme.file_error
+        } else if active_profile.primary_file.as_ref() == Some(f) {
+            state.theme.file_primary
+        } else {
+            state.theme.file_secondary
+        };
+        ellipsize_path(f, path_width).set_style(style)
+    }))
+    // Drop fg so the selected item keeps its file status color
+    .highlight_style(Style {
+        fg: None,
+        ..state.theme.profile_primary
+    })
     .highlight_symbol(HIGHLIGHT_SYMBOL);
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
     frame.render_widget(files_block, main_area);
@@ -86,6 +94,7 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                     && k.code == KeyCode::Char('d')
                 {
                     active_profile.files.remove(state.active_file_idx);
+                    active_profile.invalidate();
                     if state.active_file_idx == active_profile.files.len()
                         && state.active_file_idx > 0
                     {
@@ -137,6 +146,7 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                         && let Some(path) = path
                     {
                         active_profile.files.push(path.clone());
+                        active_profile.invalidate();
                         state.active_file_idx = active_profile.files.len() - 1;
                         state.last_file_path = Some(path);
                         state.active_file_manager_screen = FileManagerScreen::Main;
@@ -156,6 +166,7 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                         && let Some(path) = path
                     {
                         active_profile.files[state.active_file_idx] = path.clone();
+                        active_profile.invalidate();
                         state.last_file_path = Some(path);
                         state.active_file_manager_screen = FileManagerScreen::Main;
                     }
@@ -183,5 +194,6 @@ fn handle_file_manager_swap(state: &mut State, offset: i32) {
     }
     let new_idx = wrap_index_offset(state.active_file_idx, offset, active_profile.files.len());
     active_profile.files.swap(state.active_file_idx, new_idx);
+    active_profile.invalidate();
     state.active_file_idx = new_idx;
 }
