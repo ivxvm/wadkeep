@@ -23,6 +23,7 @@ use crate::{
     State,
     helpers::{cd_to_path_or_home, cycle, init_terminal, restore_terminal, wrap_index_offset},
     profile::{Profile, ProfileSorting, WrapperMode},
+    screens::main_layout::{MainLayout, SECTION_CHROME},
     screens::proton_picker::find_installed_proton_runners,
     screens::{Confirmation, Screen, hint_spans, render_confirmation, render_hints},
     screenshots::*,
@@ -71,36 +72,41 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         render_hints(frame, hints_area, &state.theme, &groups);
     }
 
-    let main_layout = Layout::horizontal([Fill(1); 2]);
-    let [profiles_area, details_area] = main_layout.areas(main_area);
-
     let active_profile = state.profiles.get(state.active_profile_idx);
     let active_profile_files = active_profile.map(|p| p.files.clone()).unwrap_or_default();
 
-    let profile_details_layout = Layout::vertical(vec![
-        Length(5),
-        Length(5),
-        Length(u16::max(active_profile_files.len() as u16 + 4, 5)),
-        Length(7),
-        Length(9),
-        Fill(1),
-        Fill(1),
-    ]);
-    let [
-        sourceport_area,
-        iwad_area,
-        files_area,
-        wrappers_area,
-        stats_area,
-        commandline_area,
-        options_area,
-    ] = profile_details_layout.areas(details_area);
+    let base_commandline = active_profile
+        .and_then(|p| p.build_cmd(false))
+        .map(|c| format!("{:?}", c))
+        .unwrap_or_default();
+    let commandline_prefix = |collapsed: bool| {
+        let base = if collapsed {
+            "..."
+        } else {
+            base_commandline.as_str()
+        };
+        [(base, state.theme.commandline_preview)]
+    };
+    // Outside editing, an unfocused input shows the saved extra args
+    let commandline_input = state.extra_args_input.clone().unwrap_or_else(|| {
+        TextInput::new(
+            active_profile
+                .and_then(|p| p.extra_args.as_deref())
+                .unwrap_or_default(),
+        )
+    });
+
+    let main_layout =
+        MainLayout::build(main_area, active_profile_files.len(), |width, collapsed| {
+            let inner_width = width.saturating_sub(SECTION_CHROME);
+            commandline_input.height(&commandline_prefix(collapsed), inner_width) + SECTION_CHROME
+        });
 
     let profiles_block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(" Profile ".set_style(state.theme.block_header));
-    let profiles_inner_area = profiles_block.inner(profiles_area);
+    let profiles_inner_area = profiles_block.inner(main_layout.profiles_area);
     const HIGHLIGHT_SYMBOL: &str = "> ";
     let profiles_list = List::new(state.profiles.iter().enumerate().map(|(i, p)| {
         if state.title_input.is_some() && i == state.active_profile_idx {
@@ -114,7 +120,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     .highlight_symbol(HIGHLIGHT_SYMBOL);
     let mut profiles_list_state =
         ListState::default().with_selected(Some(state.active_profile_idx));
-    frame.render_widget(profiles_block, profiles_area);
+    frame.render_widget(profiles_block, main_layout.profiles_area);
     frame.render_stateful_widget(profiles_list, profiles_inner_area, &mut profiles_list_state);
     if let Some(input) = &state.title_input {
         // TODO: paginate profiles; then the row is the index within the page, without offset()
@@ -139,11 +145,11 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                 .fg(state.theme.hotkey_fg),
             "Sourceport ".set_style(state.theme.block_header),
         ]));
-    let sourceport_inner_area = sourceport_block.inner(sourceport_area);
+    let sourceport_inner_area = sourceport_block.inner(main_layout.sourceport_area);
     let sourceport_path = active_profile
         .and_then(|p| p.sourceport.clone())
         .unwrap_or(String::new());
-    frame.render_widget(sourceport_block, sourceport_area);
+    frame.render_widget(sourceport_block, main_layout.sourceport_area);
     frame.render_widget(
         Text::from(if fs::exists(&sourceport_path).unwrap_or(false) {
             sourceport_path.set_style(state.theme.sourceport)
@@ -162,11 +168,11 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                 .fg(state.theme.hotkey_fg),
             "IWAD ".set_style(state.theme.block_header),
         ]));
-    let iwad_inner_area = iwad_block.inner(iwad_area);
+    let iwad_inner_area = iwad_block.inner(main_layout.iwad_area);
     let iwad_path = active_profile
         .and_then(|p| p.iwad.clone())
         .unwrap_or(String::new());
-    frame.render_widget(iwad_block, iwad_area);
+    frame.render_widget(iwad_block, main_layout.iwad_area);
     frame.render_widget(
         if fs::exists(&iwad_path).unwrap_or(false) {
             iwad_path.set_style(state.theme.file_primary)
@@ -185,7 +191,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                 .fg(state.theme.hotkey_fg),
             "Files ".set_style(state.theme.block_header),
         ]));
-    let files_inner_area = files_block.inner(files_area);
+    let files_inner_area = files_block.inner(main_layout.files_area);
     let files_list = List::new(active_profile_files.into_iter().map(|f| {
         if fs::exists(&f).unwrap_or(false) {
             if active_profile
@@ -201,7 +207,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         }
     }));
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
-    frame.render_widget(files_block, files_area);
+    frame.render_widget(files_block, main_layout.files_area);
     frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);
 
     let wrappers_block = Block::bordered()
@@ -210,29 +216,9 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .title(Line::from(vec![
             " Wrappers ".set_style(state.theme.block_header),
         ]));
-    frame.render_widget(&wrappers_block, wrappers_area);
+    frame.render_widget(&wrappers_block, main_layout.wrappers_area);
     frame.render_widget(
         List::new(vec![
-            Line::from(vec![
-                "M: ".fg(state.theme.hotkey_fg),
-                "Mangohud:  ".into(),
-                active_profile
-                    .and_then(|p| {
-                        p.mangohud_mode
-                            .map(|m| m.to_string().set_style(state.theme.wrapper_on))
-                    })
-                    .unwrap_or("No".set_style(state.theme.wrapper_off)),
-            ]),
-            Line::from(vec![
-                "P: ".fg(state.theme.hotkey_fg),
-                "Prime-Run: ".into(),
-                active_profile
-                    .and_then(|p| {
-                        p.primerun_mode
-                            .map(|m| m.to_string().set_style(state.theme.wrapper_on))
-                    })
-                    .unwrap_or("No".set_style(state.theme.wrapper_off)),
-            ]),
             Line::from(vec![
                 "U: ".fg(state.theme.hotkey_fg),
                 "Umu-Run:   ".into(),
@@ -248,8 +234,28 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                         p.set_style(state.theme.proton_version)
                     }),
             ]),
+            Line::from(vec![
+                "P: ".fg(state.theme.hotkey_fg),
+                "Prime-Run: ".into(),
+                active_profile
+                    .and_then(|p| {
+                        p.primerun_mode
+                            .map(|m| m.to_string().set_style(state.theme.wrapper_on))
+                    })
+                    .unwrap_or("No".set_style(state.theme.wrapper_off)),
+            ]),
+            Line::from(vec![
+                "M: ".fg(state.theme.hotkey_fg),
+                "Mangohud:  ".into(),
+                active_profile
+                    .and_then(|p| {
+                        p.mangohud_mode
+                            .map(|m| m.to_string().set_style(state.theme.wrapper_on))
+                    })
+                    .unwrap_or("No".set_style(state.theme.wrapper_off)),
+            ]),
         ]),
-        wrappers_block.inner(wrappers_area),
+        wrappers_block.inner(main_layout.wrappers_area),
     );
 
     // TODO: use and parse levelstat with supported sourceports
@@ -257,7 +263,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(" Stats ".set_style(state.theme.block_header));
-    frame.render_widget(&stats_block, stats_area);
+    frame.render_widget(&stats_block, main_layout.stats_area);
     frame.render_widget(
         List::new(vec![
             Line::from(vec![
@@ -296,7 +302,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                     .set_style(state.theme.stat_primary),
             ]),
         ]),
-        stats_block.inner(stats_area),
+        stats_block.inner(main_layout.stats_area),
     );
     let mut commandline_hints = Vec::new();
     if !is_editing {
@@ -321,31 +327,15 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             " Commandline ".set_style(state.theme.block_header),
         ]))
         .title_bottom(Line::from(commandline_hints).right_aligned());
-    let commandline_inner_area = commandline_block.inner(commandline_area);
-    frame.render_widget(commandline_block, commandline_area);
-    let base_commandline = active_profile
-        .and_then(|p| p.build_cmd(false))
-        .map(|c| format!("{:?}", c))
-        .unwrap_or_default();
-    match &state.extra_args_input {
-        Some(input) => input.render(
-            frame,
-            commandline_inner_area,
-            &[(base_commandline.as_str(), state.theme.commandline_preview)],
-            state.theme.option_primary,
-            true,
-        ),
-        None => {
-            let extra_args = active_profile.and_then(|p| p.extra_args.as_deref());
-            TextInput::new(extra_args.unwrap_or_default()).render(
-                frame,
-                commandline_inner_area,
-                &[(base_commandline.as_str(), state.theme.commandline_preview)],
-                state.theme.option_primary,
-                false,
-            );
-        }
-    }
+    let commandline_inner_area = commandline_block.inner(main_layout.commandline_area);
+    frame.render_widget(commandline_block, main_layout.commandline_area);
+    commandline_input.render(
+        frame,
+        commandline_inner_area,
+        &commandline_prefix(main_layout.commandline_collapsed),
+        state.theme.option_primary,
+        state.extra_args_input.is_some(),
+    );
 
     let options_block = Block::bordered()
         .border_style(state.theme.block_border)
@@ -353,7 +343,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .title(Line::from(vec![
             " Options ".set_style(state.theme.block_header),
         ]));
-    frame.render_widget(&options_block, options_area);
+    frame.render_widget(&options_block, main_layout.options_area);
     frame.render_widget(
         List::new(vec![
             Line::from(vec![
@@ -396,7 +386,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                 ])
             },
         ]),
-        options_block.inner(options_area),
+        options_block.inner(main_layout.options_area),
     );
 }
 

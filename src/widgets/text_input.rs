@@ -71,6 +71,31 @@ impl TextInput {
         TextInputAction::None
     }
 
+    /// Rows `render` needs at `width` to show everything without scrolling.
+    pub fn height(&self, prefix: &[(&str, Style)], width: u16) -> u16 {
+        if width == 0 {
+            return 0;
+        }
+        let chars = self.styled_chars(prefix, Style::default());
+        let positions = wrap_positions(&chars, width as usize);
+        positions.last().map_or(0, |(row, _)| row + 1) as u16
+    }
+
+    /// `prefix`, a separating space if `prefix` has text, then the value.
+    fn styled_chars<'a>(&'a self, prefix: &[(&'a str, Style)], style: Style) -> Vec<(char, Style)> {
+        let separator = prefix
+            .iter()
+            .rev()
+            .find(|(text, _)| !text.is_empty())
+            .map(|&(_, prefix_style)| (" ", prefix_style));
+        prefix
+            .iter()
+            .chain(&separator)
+            .chain([&(self.value.as_str(), style)])
+            .flat_map(|(text, style)| text.chars().map(move |c| (c, *style)))
+            .collect()
+    }
+
     /// Renders the value word-wrapped after a read-only `prefix` and a space, sharing its
     /// rows; with an empty `prefix`, the value alone. With `focused`, scrolls to keep the
     /// cursor visible and places the terminal cursor there.
@@ -86,17 +111,7 @@ impl TextInput {
         if width == 0 || area.height == 0 {
             return;
         }
-        let separator = prefix
-            .iter()
-            .rev()
-            .find(|(text, _)| !text.is_empty())
-            .map(|&(_, prefix_style)| (" ", prefix_style));
-        let chars: Vec<(char, Style)> = prefix
-            .iter()
-            .chain(&separator)
-            .chain([&(self.value.as_str(), style)])
-            .flat_map(|(text, style)| text.chars().map(move |c| (c, *style)))
-            .collect();
+        let chars = self.styled_chars(prefix, style);
         let cursor = focused.then(|| chars.len() - self.value.chars().count() + self.cursor);
         let positions = wrap_positions(&chars, width);
         let row_count = positions.last().map_or(0, |(row, _)| row + 1);

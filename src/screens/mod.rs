@@ -1,5 +1,6 @@
 pub mod file_browser;
 pub mod file_manager;
+mod main_layout;
 pub mod main_screen;
 pub mod proton_picker;
 
