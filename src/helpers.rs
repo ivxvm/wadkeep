@@ -1,6 +1,6 @@
 use crossterm::{
     event::{
-        Event, KeyCode, KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+        Event, KeyCode, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
         PushKeyboardEnhancementFlags,
     },
     execute,
@@ -106,17 +106,11 @@ pub fn try_open_folder(file_explorer: &mut FileExplorer) -> bool {
     }
 }
 
-/// Adds W/S and Tab/Shift+Tab to the explorer's own Up/Down bindings.
+/// Adds Tab/Shift+Tab to the explorer's own Up/Down bindings.
 pub fn handle_file_explorer_event(file_explorer: &mut FileExplorer, event: &Event) {
     let input = match event {
         Event::Key(k) if k.code == KeyCode::Tab => Input::Down,
         Event::Key(k) if k.code == KeyCode::BackTab /* Shift+Tab */ => Input::Up,
-        Event::Key(k) if k.modifiers == KeyModifiers::NONE && k.code == KeyCode::Char('w') => {
-            Input::Up
-        }
-        Event::Key(k) if k.modifiers == KeyModifiers::NONE && k.code == KeyCode::Char('s') => {
-            Input::Down
-        }
         _ => event.into(),
     };
     file_explorer.handle(input).unwrap();

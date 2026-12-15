@@ -17,10 +17,7 @@ pub fn render_file_browser_screen(state: &State, frame: &mut Frame) {
         hints_area,
         &state.theme,
         &[
-            &[
-                ("Up/Down, W/S, J/K, Tab", "Navigate"),
-                ("Alt+Letter", "Jump"),
-            ],
+            &[("Up/Down, J/K, Tab", "Navigate"), ("Alt+Letter", "Jump")],
             &[("Left, H", "Parent Dir"), ("Right, L", "Open Dir")],
             &[("Enter", "Select")],
             &[("Ctrl+H", "Toggle Hidden"), ("Esc, Q", "Back")],

@@ -6,7 +6,7 @@ use log::{info, warn};
 use ratatui::{DefaultTerminal, Frame};
 use ratatui_explorer::FileExplorer;
 use serde::{Deserialize, Serialize};
-use std::{fs::rename, path::PathBuf};
+use std::{cell::Cell, fs::rename, path::PathBuf};
 
 mod helpers;
 mod logging;
@@ -47,6 +47,9 @@ struct State {
     title_input: Option<TextInput>,
     #[serde(skip)]
     pending_confirmation: Option<Confirmation>,
+    /// Profile rows per page, as last rendered; Cell because rendering only borrows State
+    #[serde(skip)]
+    profiles_page_size: Cell<usize>,
     #[serde(skip)]
     just_copied_commandline: bool,
     #[serde(skip)]

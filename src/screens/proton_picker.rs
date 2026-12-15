@@ -23,7 +23,7 @@ pub fn render_proton_picker_screen(state: &State, frame: &mut Frame) {
         hints_area,
         &state.theme,
         &[
-            &[("Up/Down, W/S, J/K, Tab", "Navigate")],
+            &[("Up/Down, J/K, Tab", "Navigate")],
             &[("Enter", "Select")],
             &[("Esc, Q", "Back")],
         ],
@@ -66,10 +66,10 @@ pub fn handle_proton_picker_event(event: &Event, mut state: &mut State) {
                 }
                 state.active_screen = Screen::Main;
             }
-            KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') | KeyCode::BackTab => {
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
                 handle_proton_picker_nav(&mut state, -1)
             }
-            KeyCode::Down | KeyCode::Char('s') | KeyCode::Char('j') | KeyCode::Tab => {
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
                 handle_proton_picker_nav(&mut state, 1)
             }
             _ => {}

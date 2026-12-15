@@ -37,41 +37,6 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let toplevel_layout = Layout::vertical([Fill(1), Length(1)]);
     let [main_area, hints_area] = toplevel_layout.areas(frame.area());
 
-    let is_editing = state.extra_args_input.is_some() || state.title_input.is_some();
-    if is_editing {
-        render_hints(
-            frame,
-            hints_area,
-            &state.theme,
-            &[
-                &[("Left/Right, Home/End", "Move Cursor")],
-                &[("Enter", "Save")],
-                &[("Esc", "Cancel")],
-            ],
-        );
-    } else if let Some(confirmation) = state.pending_confirmation {
-        render_confirmation(frame, hints_area, &state.theme, confirmation);
-    } else {
-        // Profiles can only be reordered with manual sorting
-        let nav_hints: &[(&str, &str)] = if state.profile_ordering == ProfileSorting::Manual {
-            &[
-                ("Up/Down, W/S, J/K, Tab", "Navigate"),
-                ("Ctrl+Navigate", "Reorder"),
-            ]
-        } else {
-            &[("Up/Down, W/S, J/K, Tab", "Navigate")]
-        };
-        let mut groups: Vec<&[(&str, &str)]> = vec![nav_hints];
-        if state.profiles.is_empty() {
-            groups.push(&[("A", "Add")]);
-        } else {
-            groups.push(&[("Enter", "Run"), ("Space", "Rename")]);
-            groups.push(&[("A", "Add"), ("D", "Delete")]);
-        }
-        groups.push(&[("/", "About"), ("Esc, Q", "Quit")]);
-        render_hints(frame, hints_area, &state.theme, &groups);
-    }
-
     let active_profile = state.profiles.get(state.active_profile_idx);
     let active_profile_files = active_profile.map(|p| p.files.clone()).unwrap_or_default();
 
@@ -104,11 +69,62 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
 
     let profiles_block = Block::bordered()
         .border_style(state.theme.block_border)
-        .padding(Padding::uniform(1))
-        .title(" Profile ".set_style(state.theme.block_header));
+        .padding(Padding::uniform(1));
     let profiles_inner_area = profiles_block.inner(main_layout.profiles_area);
+    let page_size = (profiles_inner_area.height as usize).max(1);
+    state.profiles_page_size.set(page_size);
+    let page_count = state.profiles.len().div_ceil(page_size);
+    let page_start = state.active_profile_idx / page_size * page_size;
+
+    let is_editing = state.extra_args_input.is_some() || state.title_input.is_some();
+    if is_editing {
+        render_hints(
+            frame,
+            hints_area,
+            &state.theme,
+            &[
+                &[("Left/Right, Home/End", "Move Cursor")],
+                &[("Enter", "Save")],
+                &[("Esc", "Cancel")],
+            ],
+        );
+    } else if let Some(confirmation) = state.pending_confirmation {
+        render_confirmation(frame, hints_area, &state.theme, confirmation);
+    } else {
+        // Profiles can only be reordered with manual sorting
+        let nav_hints: &[(&str, &str)] = if state.profile_ordering == ProfileSorting::Manual {
+            &[
+                ("Arrows, H/J/K/L, Tab", "Navigate"),
+                ("Ctrl+Navigate", "Reorder"),
+            ]
+        } else {
+            &[("Arrows, H/J/K/L, Tab", "Navigate")]
+        };
+        let mut groups: Vec<&[(&str, &str)]> = vec![nav_hints];
+        if state.profiles.is_empty() {
+            groups.push(&[("A", "Add")]);
+        } else {
+            groups.push(&[("Enter", "Run"), ("Space", "Rename")]);
+            groups.push(&[("A", "Add"), ("D", "Delete")]);
+        }
+        groups.push(&[("/", "About"), ("Esc, Q", "Quit")]);
+        render_hints(frame, hints_area, &state.theme, &groups);
+    }
+
+    let profiles_title = if page_count > 1 {
+        format!(" Profile [{}/{}] ", page_start / page_size + 1, page_count)
+    } else {
+        " Profile ".to_string()
+    };
+    let profiles_block = profiles_block.title(profiles_title.set_style(state.theme.block_header));
     const HIGHLIGHT_SYMBOL: &str = "> ";
-    let profiles_list = List::new(state.profiles.iter().enumerate().map(|(i, p)| {
+    let page_profiles = state
+        .profiles
+        .iter()
+        .enumerate()
+        .skip(page_start)
+        .take(page_size);
+    let profiles_list = List::new(page_profiles.map(|(i, p)| {
         if state.title_input.is_some() && i == state.active_profile_idx {
             "" // Title input is drawn over it
         } else {
@@ -118,22 +134,18 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     .style(state.theme.profile_secondary)
     .highlight_style(state.theme.profile_primary)
     .highlight_symbol(HIGHLIGHT_SYMBOL);
-    let mut profiles_list_state =
-        ListState::default().with_selected(Some(state.active_profile_idx));
+    let selected_row = state.active_profile_idx - page_start;
+    let mut profiles_list_state = ListState::default().with_selected(Some(selected_row));
     frame.render_widget(profiles_block, main_layout.profiles_area);
     frame.render_stateful_widget(profiles_list, profiles_inner_area, &mut profiles_list_state);
-    if let Some(input) = &state.title_input {
-        // TODO: paginate profiles; then the row is the index within the page, without offset()
-        let row = state
-            .active_profile_idx
-            .saturating_sub(profiles_list_state.offset());
-        if let Some(row_area) = profiles_inner_area.rows().nth(row) {
-            let [_, input_area] = row_area.layout(&Layout::horizontal([
-                Length(HIGHLIGHT_SYMBOL.len() as u16),
-                Fill(1),
-            ]));
-            input.render(frame, input_area, &[], state.theme.profile_primary, true);
-        }
+    if let Some(input) = &state.title_input
+        && let Some(row_area) = profiles_inner_area.rows().nth(selected_row)
+    {
+        let [_, input_area] = row_area.layout(&Layout::horizontal([
+            Length(HIGHLIGHT_SYMBOL.len() as u16),
+            Fill(1),
+        ]));
+        input.render(frame, input_area, &[], state.theme.profile_primary, true);
     }
 
     let sourceport_block = Block::bordered()
@@ -442,7 +454,7 @@ pub fn handle_main_screen_event(
                 let mut active_profile = state.profiles.get_mut(state.active_profile_idx);
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
-                    KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') | KeyCode::BackTab => {
+                    KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
                         if k.modifiers.contains(KeyModifiers::CONTROL)
                             && state.profile_ordering == ProfileSorting::Manual
                         {
@@ -451,7 +463,7 @@ pub fn handle_main_screen_event(
                             handle_profile_nav(&mut state, -1);
                         }
                     }
-                    KeyCode::Down | KeyCode::Char('s') | KeyCode::Char('j') | KeyCode::Tab => {
+                    KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
                         if k.modifiers.contains(KeyModifiers::CONTROL)
                             && state.profile_ordering == ProfileSorting::Manual
                         {
@@ -472,14 +484,24 @@ pub fn handle_main_screen_event(
                             }
                         }
                     }
-                    KeyCode::Char('a') => {
-                        if k.modifiers.contains(KeyModifiers::ALT) && profiles_count > 0 {
+                    KeyCode::Char('a') if k.modifiers.contains(KeyModifiers::ALT) => {
+                        if profiles_count > 0 {
                             state.screenshot_action =
                                 cycle(&ScreenshotAction::ALL, state.screenshot_action);
-                        } else {
-                            state.profiles.push(create_new_profile(state));
-                            state.active_profile_idx = state.profiles.len() - 1;
                         }
+                    }
+                    KeyCode::Char('a') => {
+                        state.profiles.push(create_new_profile(state));
+                        state.active_profile_idx = state.profiles.len() - 1;
+                    }
+                    KeyCode::Char('d') if profiles_count > 0 => {
+                        state.pending_confirmation = Some(Confirmation::Delete);
+                    }
+                    KeyCode::Left | KeyCode::Char('h') => {
+                        handle_page_nav(state, -1);
+                    }
+                    KeyCode::Right | KeyCode::Char('l') => {
+                        handle_page_nav(state, 1);
                     }
                     KeyCode::Char('g')
                         if k.modifiers.contains(KeyModifiers::ALT)
@@ -487,9 +509,6 @@ pub fn handle_main_screen_event(
                             && state.screenshot_action != ScreenshotAction::None =>
                     {
                         state.screenshot_mode = cycle(&ScreenshotMode::ALL, state.screenshot_mode);
-                    }
-                    KeyCode::Char('d') if profiles_count > 0 => {
-                        state.pending_confirmation = Some(Confirmation::Delete);
                     }
                     KeyCode::Char(' ') if profiles_count > 0 => {
                         if let Some(profile) = &active_profile {
@@ -659,6 +678,19 @@ fn handle_profile_nav(state: &mut State, offset: i32) {
     if !active_profile.is_initialized {
         active_profile.invalidate();
     }
+}
+
+/// Moves to the same row on the previous/next page, or the last profile if that row is empty.
+fn handle_page_nav(state: &mut State, offset: i32) {
+    if state.profiles.is_empty() {
+        return;
+    }
+    let page_size = state.profiles_page_size.get().max(1);
+    let page_count = state.profiles.len().div_ceil(page_size);
+    let page = wrap_index_offset(state.active_profile_idx / page_size, offset, page_count);
+    let row = state.active_profile_idx % page_size;
+    state.active_profile_idx = (page * page_size + row).min(state.profiles.len() - 1);
+    handle_profile_nav(state, 0);
 }
 
 fn handle_profile_swap(state: &mut State, offset: i32) {

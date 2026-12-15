@@ -44,7 +44,7 @@ pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
             &state.theme,
             &[
                 &[
-                    ("Up/Down, W/S, J/K, Tab", "Navigate"),
+                    ("Up/Down, J/K, Tab", "Navigate"),
                     ("Ctrl+Navigate", "Reorder"),
                 ],
                 file_hints,
@@ -97,14 +97,14 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                     active_profile.invalidate();
                     state.active_screen = Screen::Main;
                 }
-                KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') | KeyCode::BackTab => {
+                KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
                     if k.modifiers.contains(KeyModifiers::CONTROL) {
                         handle_file_manager_swap(&mut state, -1);
                     } else {
                         handle_file_manager_nav(&mut state, -1);
                     };
                 }
-                KeyCode::Down | KeyCode::Char('s') | KeyCode::Char('j') | KeyCode::Tab => {
+                KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
                     if k.modifiers.contains(KeyModifiers::CONTROL) {
                         handle_file_manager_swap(&mut state, 1);
                     } else {
