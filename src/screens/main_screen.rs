@@ -362,19 +362,33 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             " Options ".set_style(state.theme.block_header),
         ]));
     frame.render_widget(&options_block, main_layout.options_area);
-    const SCREENSHOT_FOLDER_LABEL: &str = "Screenshot folder:  ";
-    let screenshot_folder_width = (options_block.inner(main_layout.options_area).width as usize)
-        .saturating_sub("Alt+F: ".len() + SCREENSHOT_FOLDER_LABEL.len());
-    frame.render_widget(
-        List::new(vec![
+    let options_inner_area = options_block.inner(main_layout.options_area);
+    let full_labels = [
+        "Color scheme:      ",
+        "Profile ordering:  ",
+        "Screenshot action: ",
+        "Screenshot groups: ",
+        "Screenshot folder: ",
+    ];
+    let short_labels = ["Colors: ", "Order:  ", "Shots:  ", "├─ ", "└─ "];
+    // With short labels, the last resort, a folder too long even as `.../name` shows as `...`
+    let option_lines = |[colors, ordering, action, groups, folder]: [&'static str; 5],
+                        last_resort: bool| {
+        let folder_width = (options_inner_area.width as usize)
+            .saturating_sub("Alt+F: ".len() + folder.chars().count());
+        let mut folder_path = ellipsize_path(&state.screenshot_folder, folder_width);
+        if last_resort && folder_path.chars().count() > folder_width {
+            folder_path = "...".to_string();
+        }
+        vec![
             Line::from(vec![
                 "Alt+C: ".fg(state.theme.hotkey_fg),
-                "Color scheme:       ".into(),
+                colors.into(),
                 format!("{:?}", state.color_scheme).set_style(state.theme.option_primary),
             ]),
             Line::from(vec![
                 "Alt+O: ".fg(state.theme.hotkey_fg),
-                "Profile ordering:   ".into(),
+                ordering.into(),
                 format!("{:?}", state.profile_ordering).set_style(
                     if state.profile_ordering == ProfileSorting::Manual {
                         state.theme.option_secondary
@@ -385,7 +399,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             ]),
             Line::from(vec![
                 "Alt+A: ".fg(state.theme.hotkey_fg),
-                "Screenshot action:  ".into(),
+                action.into(),
                 format!("{:?}", state.screenshot_action).set_style(state.theme.option_primary),
             ]),
             if state.screenshot_action == ScreenshotAction::None {
@@ -393,7 +407,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             } else {
                 Line::from(vec![
                     "Alt+G: ".fg(state.theme.hotkey_fg),
-                    "Screenshot groups:  ".into(),
+                    groups.into(),
                     format!("{:?}", state.screenshot_mode).set_style(state.theme.option_primary),
                 ])
             },
@@ -402,14 +416,22 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             } else {
                 Line::from(vec![
                     "Alt+F: ".fg(state.theme.hotkey_fg),
-                    SCREENSHOT_FOLDER_LABEL.into(),
-                    ellipsize_path(&state.screenshot_folder, screenshot_folder_width)
-                        .set_style(state.theme.option_primary),
+                    folder.into(),
+                    folder_path.set_style(state.theme.option_primary),
                 ])
             },
-        ]),
-        options_block.inner(main_layout.options_area),
-    );
+        ]
+    };
+    let full_lines = option_lines(full_labels, false);
+    let fits = full_lines
+        .iter()
+        .all(|line| line.width() <= options_inner_area.width as usize);
+    let lines = if fits {
+        full_lines
+    } else {
+        option_lines(short_labels, true)
+    };
+    frame.render_widget(List::new(lines), options_inner_area);
 }
 
 pub fn handle_main_screen_event(
@@ -662,7 +684,7 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
                     )
                     .unwrap();
                 }
-                ScreenshotMode::FolderPerProfile => {
+                ScreenshotMode::PerProfile => {
                     copy_screenshots(
                         screenshots_folder,
                         PathBuf::from(&state.screenshot_folder).join(profile.display_title()),

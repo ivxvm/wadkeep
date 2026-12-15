@@ -36,12 +36,13 @@ pub enum ScreenshotBehaviour {
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub enum ScreenshotMode {
     #[default]
-    FolderPerProfile,
+    #[serde(alias = "FolderPerProfile")]
+    PerProfile,
     SingleFolder,
 }
 
 impl ScreenshotMode {
-    pub const ALL: [Self; 2] = [Self::FolderPerProfile, Self::SingleFolder];
+    pub const ALL: [Self; 2] = [Self::PerProfile, Self::SingleFolder];
 }
 
 pub fn get_screenshot_behaviour(sourceport: &str) -> ScreenshotBehaviour {

@@ -29,8 +29,9 @@ pub struct MainLayout {
 impl MainLayout {
     /// Profiles on the left, details on the right. Commandline and options go at the
     /// bottom right if they fit there, else below the profiles, with the base commandline
-    /// collapsed if it would leave fewer than `MIN_PROFILE_ROWS`. `commandline_height` gives
-    /// the commandline section's height (chrome included) at a width, collapsed or not.
+    /// collapsed if it would leave fewer than `MIN_PROFILE_ROWS`, and options hidden if not
+    /// even one profile row would be left. `commandline_height` gives the commandline
+    /// section's height (chrome included) at a width, collapsed or not.
     /// Sourceport, IWAD and files always get their full height. Stats shrinks or hides
     /// first, then wrappers.
     pub fn build(
@@ -64,18 +65,22 @@ impl MainLayout {
         } else {
             // Not enough room on the right: move commandline and options below the profiles,
             // and let files take the spare height
-            let below_profiles = |collapsed| {
+            let below_profiles = |collapsed, options_height| {
                 Layout::vertical([
                     Fill(1),
                     Length(commandline_height(profiles_area.width, collapsed)),
-                    Length(OPTIONS_HEIGHT),
+                    Length(options_height),
                 ])
                 .areas(profiles_area)
             };
-            let [mut profiles, mut commandline, mut options] = below_profiles(false);
+            let [mut profiles, mut commandline, mut options] =
+                below_profiles(false, OPTIONS_HEIGHT);
             if profiles.height < MIN_PROFILE_ROWS + SECTION_CHROME {
                 commandline_collapsed = true;
-                [profiles, commandline, options] = below_profiles(true);
+                [profiles, commandline, options] = below_profiles(true, OPTIONS_HEIGHT);
+            }
+            if profiles.height < 1 + SECTION_CHROME {
+                [profiles, commandline, options] = below_profiles(true, 0);
             }
             profiles_area = profiles;
             (details_area, commandline, options)
