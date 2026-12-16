@@ -4,6 +4,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{path::Path, process::Command, time::Duration};
 
+use crate::sourceport::Sourceport;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum WrapperMode {
     Env,
@@ -30,7 +32,7 @@ pub struct Profile {
     pub title: Option<String>,
     /// Persisted so the list can show titles without scanning every profile's WADs on startup.
     pub computed_title: String,
-    pub sourceport: Option<String>,
+    pub sourceport: Option<Sourceport>,
     pub iwad: Option<String>,
     pub files: Vec<String>,
     pub created_at: DateTime<Local>,
@@ -77,38 +79,39 @@ impl Profile {
     pub fn build_cmd(&self, include_extra: bool) -> Option<Command> {
         let sourceport = self.sourceport.as_ref()?;
         let iwad = self.iwad.as_ref()?;
-        let mut argv: Vec<&str> = Vec::new();
+        let mut argv: Vec<String> = Vec::new();
         if self.mangohud_mode == Some(WrapperMode::Bin) {
-            argv.push("mangohud");
+            argv.push("mangohud".into());
         }
         if self.primerun_mode == Some(WrapperMode::Bin) {
-            argv.push("prime-run");
+            argv.push("prime-run".into());
         }
         if self.umu_protonpath.is_some() {
-            argv.push("umu-run");
+            argv.push("umu-run".into());
         }
-        argv.push(sourceport.as_str());
-        argv.push("-iwad");
-        argv.push(iwad.as_str());
+        let game_files = std::iter::once(iwad).chain(&self.files).map(String::as_str);
+        argv.extend(sourceport.argv(game_files));
+        argv.push("-iwad".into());
+        argv.push(iwad.clone());
         let (patches, pwads): (Vec<&str>, Vec<&str>) = self
             .files
             .iter()
             .map(String::as_str)
             .partition(|f| is_dehacked_patch(f));
         if !pwads.is_empty() {
-            argv.push("-file");
-            argv.extend(pwads);
+            argv.push("-file".into());
+            argv.extend(pwads.into_iter().map(String::from));
         }
         if !patches.is_empty() {
-            argv.push("-deh");
-            argv.extend(patches);
+            argv.push("-deh".into());
+            argv.extend(patches.into_iter().map(String::from));
         }
-        let mut cmd = Command::new(argv[0]);
+        let mut cmd = Command::new(&argv[0]);
         cmd.current_dir(
-            self.sourceport
-                .as_ref()
-                .and_then(|f| Path::new(f).parent().and_then(|p| p.to_str()))
-                .unwrap_or("."),
+            sourceport
+                .working_dir()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
         );
         cmd.args(&argv[1..]);
         if include_extra {

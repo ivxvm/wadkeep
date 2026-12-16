@@ -9,7 +9,7 @@ use ratatui::{
         Layout,
     },
     style::{Styled, Stylize},
-    text::{Line, Text},
+    text::Line,
     widgets::{Block, List, ListState, Padding},
 };
 use std::{
@@ -29,8 +29,10 @@ use crate::{
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::main_layout::{MainLayout, SECTION_CHROME},
     screens::proton_picker::find_installed_proton_runners,
+    screens::sourceport_picker::open_sourceport_picker,
     screens::{Confirmation, Screen, render_confirmation},
     screenshots::*,
+    sourceport::Sourceport,
     theme::ThemeType,
     widgets::text_input::{TextInput, TextInputAction},
 };
@@ -158,22 +160,13 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             "Sourceport ".set_style(state.theme.block_header),
         ]));
     let sourceport_inner_area = sourceport_block.inner(main_layout.sourceport_area);
-    let sourceport_path = active_profile
-        .and_then(|p| p.sourceport.clone())
-        .unwrap_or(String::new());
-    let sourceport_style = if fs::exists(&sourceport_path).unwrap_or(false) {
-        state.theme.sourceport
-    } else {
-        state.theme.file_error
-    };
     frame.render_widget(sourceport_block, main_layout.sourceport_area);
-    frame.render_widget(
-        Text::from(
-            ellipsize_path(&sourceport_path, sourceport_inner_area.width as usize)
-                .set_style(sourceport_style),
-        ),
-        sourceport_inner_area,
-    );
+    if let Some(sourceport) = active_profile.and_then(|p| p.sourceport.as_ref()) {
+        frame.render_widget(
+            sourceport.line(&state.theme, sourceport_inner_area.width as usize, None),
+            sourceport_inner_area,
+        );
+    }
 
     let iwad_block = Block::bordered()
         .border_style(state.theme.block_border)
@@ -548,14 +541,7 @@ pub fn handle_main_screen_event(
                         }
                     }
                     KeyCode::Char('1') if profiles_count > 0 => {
-                        cd_to_path_or_home(
-                            &mut state.file_explorer,
-                            active_profile
-                                .and_then(|p| p.sourceport.as_ref())
-                                .or(state.last_sourceport_path.as_ref())
-                                .cloned(),
-                        );
-                        state.active_screen = Screen::SourceportPicker;
+                        open_sourceport_picker(state);
                     }
                     KeyCode::Char('2') if profiles_count > 0 => {
                         cd_to_path_or_home(
@@ -565,7 +551,7 @@ pub fn handle_main_screen_event(
                                 .or(state.last_iwad_path.as_ref())
                                 .cloned(),
                         );
-                        state.active_screen = Screen::IwadPicker;
+                        state.active_screen = Screen::IwadFileBrowser;
                     }
                     KeyCode::Char('f')
                         if k.modifiers.contains(KeyModifiers::ALT) && profiles_count > 0 =>
@@ -574,7 +560,7 @@ pub fn handle_main_screen_event(
                             &mut state.file_explorer,
                             state.screenshot_folder.clone().into(),
                         );
-                        state.active_screen = Screen::ScreenshotFolderPicker;
+                        state.active_screen = Screen::ScreenshotFolderBrowser;
                     }
                     KeyCode::Char('3') if profiles_count > 0 => {
                         state.active_screen = Screen::FileManager;
@@ -656,6 +642,19 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
             profile.display_title(),
             cmd
         );
+        // flatpak run fails if its --cwd is missing, as it is before the app's first run,
+        // and granting a missing screenshots folder would leave the port unable to save there
+        if let Some(sourceport @ Sourceport::Flatpak { .. }) = &profile.sourceport {
+            let dirs = [
+                sourceport.flatpak_data_dir(),
+                get_screenshots_folder(sourceport),
+            ];
+            for dir in dirs.into_iter().flatten() {
+                if let Err(e) = fs::create_dir_all(&dir) {
+                    warn!("Failed to create {dir:?}: {e}");
+                }
+            }
+        }
         let started_at = Instant::now();
         let started_at_local = Local::now();
         restore_terminal();
@@ -693,11 +692,7 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
                     PathBuf::from(&state.screenshot_folder).join(profile.display_title())
                 }
             };
-            match profile
-                .sourceport
-                .as_deref()
-                .and_then(get_screenshots_folder)
-            {
+            match profile.sourceport.as_ref().and_then(get_screenshots_folder) {
                 Some(screenshots_folder) => {
                     if let Err(e) = copy_screenshots(
                         &screenshots_folder,
@@ -758,7 +753,7 @@ fn handle_profile_swap(state: &mut State, offset: i32) {
 
 fn create_new_profile(state: &State) -> Profile {
     let default_profile = Profile {
-        sourceport: state.last_sourceport_path.clone(),
+        sourceport: state.last_sourceport.clone(),
         iwad: state.last_iwad_path.clone(),
         created_at: Local::now(),
         ..Default::default()

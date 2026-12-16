@@ -8,9 +8,10 @@ use std::{
     sync::LazyLock,
 };
 
+use crate::sourceport::Sourceport;
+
 const SCREENSHOT_DATE_FORMAT: &str = "%Y_%m_%d__%H_%M_%S__%3f";
 
-static ZDOOM_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)uzdoom").unwrap());
 static IMAGE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(png|jpe?g)$").unwrap());
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -27,12 +28,6 @@ impl ScreenshotAction {
     pub const ALL: [Self; 3] = [Self::None, Self::Move, Self::Copy];
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum ScreenshotBehaviour {
-    Cwd,
-    UZDoom,
-}
-
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub enum ScreenshotMode {
     #[default]
@@ -45,28 +40,68 @@ impl ScreenshotMode {
     pub const ALL: [Self; 2] = [Self::PerProfile, Self::SingleFolder];
 }
 
-pub fn get_screenshot_behaviour(sourceport: &str) -> ScreenshotBehaviour {
-    if ZDOOM_REGEX.is_match(sourceport) {
-        ScreenshotBehaviour::UZDoom
+/// GAMENAME of a GZDoom-family port, which names its screenshots folder.
+fn zdoom_game_name(name: &str) -> Option<&'static str> {
+    let name = name.to_lowercase();
+    if name.contains("uzdoom") {
+        Some("UZDoom")
+    } else if name.contains("gzdoom") {
+        Some("GZDoom")
     } else {
-        ScreenshotBehaviour::Cwd
+        None
     }
 }
 
-pub fn get_screenshots_folder(sourceport: &str) -> Option<PathBuf> {
-    match get_screenshot_behaviour(sourceport) {
-        ScreenshotBehaviour::UZDoom => {
-            // TODO: make this work on Windows, Mac OS
-            // TODO: make this work with Linux native version of UZDoom/GZDoom
-            let wineprefix = std::env::var("WINEPREFIX")
-                .map(PathBuf::from)
-                .ok()
-                .or_else(|| dirs::home_dir().map(|p| p.join("Games/umu/umu-default")));
-            // TODO: fix hardcoded path username
-            // TODO: make path work for GZDoom as well
-            wineprefix.map(|p| p.join("drive_c/users/ivxvm/Pictures/Screenshots/UZDoom/"))
+fn linux_zdoom_screenshots_folder(game: &str) -> Option<PathBuf> {
+    let home = dirs::home_dir()?;
+    Some(match game {
+        "GZDoom" => home.join(".config/gzdoom/screenshots"),
+        // not dirs::picture_dir(): UZDoom ignores user-dirs.dirs
+        _ => std::env::var_os("XDG_PICTURES_DIR")
+            .map_or_else(|| home.join("Pictures"), PathBuf::from)
+            .join("Screenshots")
+            .join(game),
+    })
+}
+
+/// Windows build run through umu-run/wine.
+fn windows_zdoom_screenshots_folder(exe_dir: &Path, game: &str) -> Option<PathBuf> {
+    let portable_ini = format!("{}_portable.ini", game.to_lowercase());
+    if exe_dir.join(portable_ini).exists() {
+        return Some(exe_dir.join("Screenshots"));
+    }
+    let prefix = std::env::var_os("WINEPREFIX")
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|h| h.join("Games/umu/umu-default")))?;
+    // umu/proton prefixes always run as steamuser
+    Some(
+        prefix
+            .join("drive_c/users/steamuser/Pictures/Screenshots")
+            .join(game),
+    )
+}
+
+pub fn get_screenshots_folder(sourceport: &Sourceport) -> Option<PathBuf> {
+    match sourceport {
+        Sourceport::Flatpak { flatpak, .. } => match zdoom_game_name(flatpak) {
+            // granted access to the host folder at launch
+            Some(game) => linux_zdoom_screenshots_folder(game),
+            // others save to their cwd, the app's data dir
+            None => sourceport.flatpak_data_dir(),
+        },
+        Sourceport::Executable(path) => {
+            let path = Path::new(path);
+            let exe_dir = path.parent()?;
+            let file_name = path.file_name()?.to_string_lossy();
+            let Some(game) = zdoom_game_name(&file_name) else {
+                return Some(exe_dir.to_path_buf());
+            };
+            if file_name.to_lowercase().ends_with(".exe") {
+                windows_zdoom_screenshots_folder(exe_dir, game)
+            } else {
+                linux_zdoom_screenshots_folder(game)
+            }
         }
-        ScreenshotBehaviour::Cwd => PathBuf::from(sourceport).parent().map(PathBuf::from),
     }
 }
 

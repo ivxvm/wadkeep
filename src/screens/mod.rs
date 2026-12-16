@@ -3,6 +3,8 @@ pub mod file_manager;
 mod main_layout;
 pub mod main_screen;
 pub mod proton_picker;
+mod sectioned_list;
+pub mod sourceport_picker;
 
 use ratatui::{Frame, layout::Rect, style::Stylize, text::Line};
 use serde::{Deserialize, Serialize};
@@ -14,9 +16,11 @@ pub enum Screen {
     #[default]
     Main,
     SourceportPicker,
-    IwadPicker,
+    SourceportFileBrowser,
+    FlatpakPicker,
+    IwadFileBrowser,
     FileManager,
-    ScreenshotFolderPicker,
+    ScreenshotFolderBrowser,
     ProtonPicker,
 }
 

@@ -1,11 +1,5 @@
 use crossterm::event::{Event, KeyCode, KeyEventKind};
-use ratatui::{
-    Frame,
-    layout::Rect,
-    style::Styled,
-    text::Line,
-    widgets::{Block, Padding, Widget},
-};
+use ratatui::{Frame, style::Styled, text::Line};
 use std::{
     collections::HashSet,
     fs,
@@ -16,7 +10,10 @@ use crate::{
     State,
     helpers::{natural_cmp, wrap_index_offset},
     hints::{render_hints, split_off_hints},
-    screens::Screen,
+    screens::{
+        Screen,
+        sectioned_list::{Item, render_sectioned_list, uses_annotation},
+    },
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,12 +54,6 @@ impl ProtonRunner {
     }
 }
 
-enum Row<'a> {
-    Blank,
-    Divider(&'a str),
-    Item(usize, Line<'a>), // index into proton_runners; == len for "None"
-}
-
 pub fn render_proton_picker_screen(state: &State, frame: &mut Frame) {
     let hints: &[&[(&str, &str)]] = &[
         &[("Up/Down, J/K, Tab", "Navigate")],
@@ -91,90 +82,30 @@ pub fn render_proton_picker_screen(state: &State, frame: &mut Frame) {
             theme.proton_unused
         };
         let mut line = Line::from(r.name().to_string().set_style(name_style));
-        if uses > 0 {
-            let suffix = if uses == 1 { "use" } else { "uses" };
-            line.push_span(format!(" ({uses} {suffix})").set_style(theme.proton_annotation));
+        if let Some(annotation) = uses_annotation(uses) {
+            line.push_span(annotation.set_style(theme.proton_annotation));
         }
         line
     };
 
     // Runners are sorted by source, so each section is a contiguous run
-    let mut sections: Vec<(&str, Vec<Row>)> = Vec::new();
+    let mut sections: Vec<(&str, Vec<Item>)> = Vec::new();
     for (i, r) in state.proton_runners.iter().enumerate() {
         let label = r.source.label();
         if sections.last().is_none_or(|(l, _)| *l != label) {
             sections.push((label, Vec::new()));
         }
-        sections
-            .last_mut()
-            .unwrap()
-            .1
-            .push(Row::Item(i, runner_line(r)));
+        sections.last_mut().unwrap().1.push((i, runner_line(r)));
     }
     sections.push((
         "Other",
-        vec![Row::Item(
-            state.proton_runners.len(),
+        vec![(
+            state.proton_runners.len(), // "None"
             Line::from("None".set_style(theme.wrapper_off)),
         )],
     ));
 
-    let title = sections[0].0;
-    let mut rows = Vec::new();
-    for (i, (label, items)) in sections.into_iter().enumerate() {
-        if i > 0 {
-            rows.push(Row::Blank);
-            rows.push(Row::Divider(label));
-        }
-        rows.push(Row::Blank);
-        rows.extend(items);
-    }
-    rows.push(Row::Blank);
-
-    let block = Block::bordered()
-        .border_style(theme.block_border)
-        .padding(Padding::horizontal(1))
-        .title(format!(" {title} ").set_style(theme.block_header));
-    let inner = block.inner(main_area);
-    frame.render_widget(block, main_area);
-
-    let selected_row = rows
-        .iter()
-        .position(|r| matches!(r, Row::Item(i, _) if *i == state.active_proton_idx))
-        .unwrap_or(0);
-    let height = inner.height as usize;
-    // keep the row below the selection visible too, so the trailing padding shows at the end
-    let offset = (selected_row + 2)
-        .saturating_sub(height)
-        .min(rows.len().saturating_sub(height));
-    let buf = frame.buffer_mut();
-    for (y, row) in (inner.y..inner.bottom()).zip(rows.iter().skip(offset)) {
-        match row {
-            Row::Blank => {}
-            Row::Divider(label) => {
-                let width = main_area.width as usize;
-                let text = format!(" {label} ");
-                let fill = width.saturating_sub(text.chars().count() + 2);
-                let line = Line::from(vec![
-                    "├".set_style(theme.block_border),
-                    text.set_style(theme.block_header),
-                    format!("{}┤", "─".repeat(fill)).set_style(theme.block_border),
-                ]);
-                line.render(Rect::new(main_area.x, y, main_area.width, 1), buf);
-            }
-            Row::Item(i, line) => {
-                let area = Rect::new(inner.x, y, inner.width, 1);
-                let selected = *i == state.active_proton_idx;
-                let mut line = line.clone();
-                line.spans
-                    .insert(0, if selected { "> " } else { "  " }.into());
-                line.render(area, buf);
-                if selected {
-                    buf.set_style(area, theme.profile_primary);
-                }
-            }
-        }
-    }
+    render_sectioned_list(frame, main_area, theme, sections, state.active_proton_idx);
 }
 
 pub fn handle_proton_picker_event(event: &Event, mut state: &mut State) {

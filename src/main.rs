@@ -14,6 +14,7 @@ mod logging;
 mod profile;
 mod screens;
 mod screenshots;
+mod sourceport;
 mod theme;
 mod widgets;
 use helpers::*;
@@ -21,8 +22,10 @@ use logging::*;
 use profile::{Profile, ProfileSorting};
 use screens::{
     Confirmation, Screen, file_browser::*, file_manager::*, main_screen::*, proton_picker::*,
+    sourceport_picker::*,
 };
 use screenshots::{ScreenshotAction, ScreenshotMode};
+use sourceport::{FlatpakApp, Sourceport};
 use theme::*;
 use widgets::text_input::TextInput;
 
@@ -36,6 +39,14 @@ struct State {
     active_file_idx: usize,
     #[serde(skip)]
     active_proton_idx: usize,
+    #[serde(skip)]
+    active_sourceport_idx: usize,
+    #[serde(skip)]
+    profile_sourceports: Vec<(Sourceport, usize)>,
+    #[serde(skip)]
+    active_flatpak_idx: usize,
+    #[serde(skip)]
+    flatpak_apps: Vec<FlatpakApp>,
     #[serde(skip)]
     active_screen: Screen,
     #[serde(skip)]
@@ -70,7 +81,8 @@ struct State {
     screenshot_folder: String,
     recent_sourceports: Vec<String>,
     recent_iwads: Vec<String>,
-    last_sourceport_path: Option<String>,
+    #[serde(alias = "last_sourceport_path")]
+    last_sourceport: Option<Sourceport>,
     last_iwad_path: Option<String>,
     last_file_path: Option<String>,
 }
@@ -136,9 +148,11 @@ fn render(state: &State, frame: &mut Frame) {
         Screen::Main => {
             render_main_screen(state, frame);
         }
-        Screen::SourceportPicker | Screen::IwadPicker | Screen::ScreenshotFolderPicker => {
-            render_file_browser_screen(state, frame)
-        }
+        Screen::SourceportPicker => render_sourceport_picker_screen(state, frame),
+        Screen::FlatpakPicker => render_flatpak_picker_screen(state, frame),
+        Screen::SourceportFileBrowser
+        | Screen::IwadFileBrowser
+        | Screen::ScreenshotFolderBrowser => render_file_browser_screen(state, frame),
         Screen::FileManager => match state.active_file_manager_screen {
             FileManagerScreen::Main => render_file_manager_screen(state, frame),
             _ => render_file_browser_screen(state, frame),
@@ -154,7 +168,11 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
         Screen::Main => handle_main_screen_event(&event, &mut state, terminal),
         Screen::FileManager => handle_file_manager_event(&event, &mut state),
         Screen::ProtonPicker => handle_proton_picker_event(&event, &mut state),
-        Screen::SourceportPicker | Screen::IwadPicker | Screen::ScreenshotFolderPicker => {
+        Screen::SourceportPicker => handle_sourceport_picker_event(&event, &mut state),
+        Screen::FlatpakPicker => handle_flatpak_picker_event(&event, &mut state),
+        Screen::SourceportFileBrowser
+        | Screen::IwadFileBrowser
+        | Screen::ScreenshotFolderBrowser => {
             if let Event::Key(k) = event
                 && k.kind == KeyEventKind::Press
             {
@@ -163,10 +181,13 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                         jump_to_letter(&mut state.file_explorer, c);
                     }
                     KeyCode::Esc | KeyCode::Char('q') => {
-                        state.active_screen = Screen::Main;
+                        state.active_screen = match state.active_screen {
+                            Screen::SourceportFileBrowser => Screen::SourceportPicker,
+                            _ => Screen::Main,
+                        };
                     }
                     KeyCode::Enter => {
-                        if (state.active_screen == Screen::ScreenshotFolderPicker
+                        if (state.active_screen == Screen::ScreenshotFolderBrowser
                             || !try_open_folder(&mut state.file_explorer))
                             && let Some(path) = state
                                 .file_explorer
@@ -175,16 +196,17 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                         {
                             let active_profile = &mut state.profiles[state.active_profile_idx];
                             match state.active_screen {
-                                Screen::SourceportPicker => {
-                                    active_profile.sourceport = Some(path.clone());
-                                    state.last_sourceport_path = Some(path);
+                                Screen::SourceportFileBrowser => {
+                                    let sourceport = Sourceport::Executable(path);
+                                    active_profile.sourceport = Some(sourceport.clone());
+                                    state.last_sourceport = Some(sourceport);
                                 }
-                                Screen::IwadPicker => {
+                                Screen::IwadFileBrowser => {
                                     active_profile.iwad = Some(path.clone());
                                     active_profile.invalidate();
                                     state.last_iwad_path = Some(path);
                                 }
-                                Screen::ScreenshotFolderPicker => {
+                                Screen::ScreenshotFolderBrowser => {
                                     state.screenshot_folder = path.clone();
                                 }
                                 _ => {}
