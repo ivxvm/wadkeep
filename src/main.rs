@@ -6,7 +6,7 @@ use log::{info, warn};
 use ratatui::{DefaultTerminal, Frame};
 use ratatui_explorer::FileExplorer;
 use serde::{Deserialize, Serialize};
-use std::{cell::Cell, fs::rename, path::PathBuf};
+use std::{cell::Cell, fs::rename};
 
 mod helpers;
 mod hints;
@@ -59,7 +59,7 @@ struct State {
     #[serde(skip)]
     clipboard: Option<Clipboard>, // created on first copy
     #[serde(skip)]
-    proton_runners: Vec<PathBuf>,
+    proton_runners: Vec<ProtonRunner>,
     #[serde(skip)]
     theme: Theme,
     profiles: Vec<Profile>,

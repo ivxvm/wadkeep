@@ -244,7 +244,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                     .and_then(|p| p.umu_protonpath.as_ref())
                     .and_then(|p| {
                         Path::new(p)
-                            .file_stem()
+                            .file_name()
                             .and_then(|s| s.to_str())
                             .map(|s| s.to_string())
                     })
@@ -587,7 +587,10 @@ pub fn handle_main_screen_event(
                                 .iter()
                                 .enumerate()
                                 .find(|(_, r)| {
-                                    profile.umu_protonpath.as_ref().map_or(false, |p| *r == p)
+                                    profile
+                                        .umu_protonpath
+                                        .as_ref()
+                                        .map_or(false, |p| r.path == Path::new(p))
                                 })
                                 .map_or(0, |(i, _)| i);
                         }
