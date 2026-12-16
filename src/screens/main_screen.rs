@@ -21,11 +21,12 @@ use std::{
 
 use crate::{
     State,
+    components::hints::{hint_spans, render_hints, split_off_hints},
+    components::text_input::{TextInput, TextInputAction},
     helpers::{
         cd_to_path_or_home, cycle, ellipsize_path, init_terminal, restore_terminal,
         wrap_index_offset,
     },
-    hints::{hint_spans, render_hints, split_off_hints},
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::main_layout::{MainLayout, SECTION_CHROME},
     screens::proton_picker::find_installed_proton_runners,
@@ -34,7 +35,6 @@ use crate::{
     screenshots::*,
     sourceport::Sourceport,
     theme::ThemeType,
-    widgets::text_input::{TextInput, TextInputAction},
 };
 
 const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";

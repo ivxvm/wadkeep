@@ -8,12 +8,10 @@ use std::{
 
 use crate::{
     State,
+    components::hints::{render_hints, split_off_hints},
+    components::sectioned_list::{Item, render_sectioned_list, uses_annotation},
     helpers::{natural_cmp, wrap_index_offset},
-    hints::{render_hints, split_off_hints},
-    screens::{
-        Screen,
-        sectioned_list::{Item, render_sectioned_list, uses_annotation},
-    },
+    screens::Screen,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

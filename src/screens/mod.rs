@@ -3,7 +3,6 @@ pub mod file_manager;
 mod main_layout;
 pub mod main_screen;
 pub mod proton_picker;
-mod sectioned_list;
 pub mod sourceport_picker;
 
 use ratatui::{Frame, layout::Rect, style::Stylize, text::Line};

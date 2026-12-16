@@ -2,7 +2,7 @@ use ratatui::{Frame, widgets::FrameExt};
 
 use crate::{
     State,
-    hints::{render_hints, split_off_hints},
+    components::hints::{render_hints, split_off_hints},
 };
 
 pub fn render_file_browser_screen(state: &State, frame: &mut Frame) {

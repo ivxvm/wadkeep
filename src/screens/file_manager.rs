@@ -9,11 +9,11 @@ use std::fs;
 
 use crate::{
     State,
+    components::hints::{render_hints, split_off_hints},
     helpers::{
         cd_to_path_or_home, ellipsize_path, handle_file_explorer_event, jump_to_letter,
         try_open_folder, wrap_index_offset,
     },
-    hints::{render_hints, split_off_hints},
     screens::{Confirmation, Screen, render_confirmation},
 };
 

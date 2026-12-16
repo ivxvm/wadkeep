@@ -8,15 +8,15 @@ use ratatui_explorer::FileExplorer;
 use serde::{Deserialize, Serialize};
 use std::{cell::Cell, fs::rename};
 
+mod components;
 mod helpers;
-mod hints;
 mod logging;
 mod profile;
 mod screens;
 mod screenshots;
 mod sourceport;
 mod theme;
-mod widgets;
+use components::text_input::TextInput;
 use helpers::*;
 use logging::*;
 use profile::{Profile, ProfileSorting};
@@ -27,7 +27,6 @@ use screens::{
 use screenshots::{ScreenshotAction, ScreenshotMode};
 use sourceport::{FlatpakApp, Sourceport};
 use theme::*;
-use widgets::text_input::TextInput;
 
 #[derive(Educe, Serialize, Deserialize)]
 #[educe(Default)]
