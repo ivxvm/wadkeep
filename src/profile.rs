@@ -119,7 +119,9 @@ impl Profile {
         }
         if let Some(protonpath) = &self.umu_protonpath {
             cmd.env("PROTONPATH", protonpath);
-            cmd.env("UMU_RUNTIME_UPDATE", "0");
+            // umu defaults (5s timeout, 3 retries per request) stall launch for a long time when offline
+            cmd.env("UMU_HTTP_TIMEOUT", "2");
+            cmd.env("UMU_HTTP_RETRIES", "1");
         }
         if self.mangohud_mode == Some(WrapperMode::Env) {
             cmd.env("MANGOHUD", "1");
