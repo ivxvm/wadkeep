@@ -17,6 +17,11 @@ pub fn hint_spans<'a>(theme: &Theme, key: &str, label: &str) -> [Span<'a>; 2] {
     ]
 }
 
+/// Key-only form of `hint_spans`, for when labels don't fit.
+pub fn hint_key_span<'a>(theme: &Theme, key: &str) -> Span<'a> {
+    format!(" {key} ").bg(theme.hint_bg).fg(theme.hotkey_fg)
+}
+
 type HintGroup<'a> = &'a [(&'a str, &'a str)];
 /// Hints on one line of one column
 type HintLine<'a> = HintGroup<'a>;
@@ -155,7 +160,7 @@ pub fn render_hints(frame: &mut Frame, area: Rect, theme: &Theme, groups: &[Hint
                             spans.push(" ".into());
                         }
                         if mode.is_compact() {
-                            spans.push(format!(" {key} ").bg(theme.hint_bg).fg(theme.hotkey_fg));
+                            spans.push(hint_key_span(theme, key));
                         } else {
                             spans.extend(hint_spans(theme, key, label));
                         }

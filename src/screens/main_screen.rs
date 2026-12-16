@@ -9,7 +9,7 @@ use ratatui::{
         Layout,
     },
     style::{Styled, Stylize},
-    text::Line,
+    text::{Line, Span},
     widgets::{Block, List, ListState, Padding},
 };
 use std::{
@@ -23,7 +23,7 @@ use crate::{
     State,
     components::confirmation::{Confirmation, render_confirmation},
     components::file_explorer::cd_to_path_or_home,
-    components::hints::{hint_spans, render_hints, split_off_hints},
+    components::hints::{hint_key_span, hint_spans, render_hints, split_off_hints},
     components::text_input::{TextInput, TextInputAction},
     helpers::{cycle, ellipsize_path, init_terminal, restore_terminal, wrap_index_offset},
     profile::{Profile, ProfileSorting, WrapperMode},
@@ -314,29 +314,44 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         ]),
         stats_block.inner(main_layout.stats_area),
     );
-    let mut commandline_hints = Vec::new();
-    if !is_editing {
-        commandline_hints.push(" ".into());
-        commandline_hints.extend(hint_spans(&state.theme, "E", "Extra"));
-        commandline_hints.push(" ".into());
-        if state.just_copied_commandline {
-            commandline_hints.push(
-                " Copied! "
-                    .set_style(state.theme.option_primary)
-                    .bg(state.theme.hint_bg),
-            );
-        } else {
-            commandline_hints.extend(hint_spans(&state.theme, "C", "Copy"));
+    let commandline_hints_with = |compact: bool| {
+        let hint = |key, label| -> Vec<Span> {
+            if compact {
+                vec![hint_key_span(&state.theme, key)]
+            } else {
+                hint_spans(&state.theme, key, label).into()
+            }
+        };
+        let mut spans: Vec<Span> = Vec::new();
+        if !is_editing {
+            spans.push(" ".into());
+            spans.extend(hint("E", "Extra"));
+            spans.push(" ".into());
+            if state.just_copied_commandline {
+                spans.push(
+                    " Copied! "
+                        .set_style(state.theme.option_primary)
+                        .bg(state.theme.hint_bg),
+                );
+            } else {
+                spans.extend(hint("C", "Copy"));
+            }
+            spans.push(" ".into());
         }
-        commandline_hints.push(" ".into());
-    }
+        Line::from(spans)
+    };
+    let max_hints_width =
+        (main_layout.commandline_area.width as usize).saturating_sub(2 /* corners */);
+    let commandline_hints = Some(commandline_hints_with(false))
+        .filter(|line| line.width() <= max_hints_width)
+        .unwrap_or_else(|| commandline_hints_with(true));
     let commandline_block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
             " Commandline ".set_style(state.theme.block_header),
         ]))
-        .title_bottom(Line::from(commandline_hints).right_aligned());
+        .title_bottom(commandline_hints.right_aligned());
     let commandline_inner_area = commandline_block.inner(main_layout.commandline_area);
     frame.render_widget(commandline_block, main_layout.commandline_area);
     commandline_input.render(
