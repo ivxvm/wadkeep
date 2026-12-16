@@ -21,17 +21,16 @@ use std::{
 
 use crate::{
     State,
+    components::confirmation::{Confirmation, render_confirmation},
+    components::file_explorer::cd_to_path_or_home,
     components::hints::{hint_spans, render_hints, split_off_hints},
     components::text_input::{TextInput, TextInputAction},
-    helpers::{
-        cd_to_path_or_home, cycle, ellipsize_path, init_terminal, restore_terminal,
-        wrap_index_offset,
-    },
+    helpers::{cycle, ellipsize_path, init_terminal, restore_terminal, wrap_index_offset},
     profile::{Profile, ProfileSorting, WrapperMode},
+    screens::Screen,
     screens::main_layout::{MainLayout, SECTION_CHROME},
     screens::proton_picker::find_installed_proton_runners,
     screens::sourceport_picker::open_sourceport_picker,
-    screens::{Confirmation, Screen, render_confirmation},
     screenshots::*,
     sourceport::Sourceport,
     theme::ThemeType,

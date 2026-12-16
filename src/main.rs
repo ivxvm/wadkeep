@@ -16,12 +16,12 @@ mod screens;
 mod screenshots;
 mod sourceport;
 mod theme;
-use components::text_input::TextInput;
+use components::{confirmation::Confirmation, file_explorer::*, text_input::TextInput};
 use helpers::*;
 use logging::*;
 use profile::{Profile, ProfileSorting};
 use screens::{
-    Confirmation, Screen, file_browser::*, file_manager::*, main_screen::*, proton_picker::*,
+    Screen, file_browser::*, file_manager::*, main_screen::*, proton_picker::*,
     sourceport_picker::*,
 };
 use screenshots::{ScreenshotAction, ScreenshotMode};

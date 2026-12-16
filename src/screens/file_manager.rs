@@ -9,12 +9,13 @@ use std::fs;
 
 use crate::{
     State,
-    components::hints::{render_hints, split_off_hints},
-    helpers::{
-        cd_to_path_or_home, ellipsize_path, handle_file_explorer_event, jump_to_letter,
-        try_open_folder, wrap_index_offset,
+    components::confirmation::{Confirmation, render_confirmation},
+    components::file_explorer::{
+        cd_to_path_or_home, handle_file_explorer_event, jump_to_letter, try_open_folder,
     },
-    screens::{Confirmation, Screen, render_confirmation},
+    components::hints::{render_hints, split_off_hints},
+    helpers::{ellipsize_path, wrap_index_offset},
+    screens::Screen,
 };
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]

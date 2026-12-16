@@ -8,11 +8,12 @@ use std::collections::HashMap;
 
 use crate::{
     State,
+    components::file_explorer::cd_to_path_or_home,
     components::hints::{render_hints, split_off_hints},
     components::sectioned_list::{
         ITEM_CHROME, Item, UNSELECTABLE, render_sectioned_list, uses_annotation,
     },
-    helpers::{cd_to_path_or_home, natural_cmp, wrap_index_offset},
+    helpers::{natural_cmp, wrap_index_offset},
     screens::Screen,
     sourceport::{FlatpakApp, Sourceport, find_installed_flatpak_apps, flatpak_label},
 };
