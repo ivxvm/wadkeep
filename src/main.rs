@@ -6,7 +6,7 @@ use log::{info, warn};
 use ratatui::{DefaultTerminal, Frame};
 use ratatui_explorer::FileExplorer;
 use serde::{Deserialize, Serialize};
-use std::{cell::Cell, fs::rename};
+use std::{cell::Cell, fs::rename, path::{Path, PathBuf}};
 
 mod components;
 mod helpers;
@@ -86,29 +86,63 @@ struct State {
     last_file_path: Option<String>,
 }
 
+fn parse_args() -> Result<Option<PathBuf>, String> {
+    let mut config_path = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => {
+                let path = args
+                    .next()
+                    .ok_or_else(|| format!("{arg} requires a path"))?;
+                config_path = Some(PathBuf::from(path));
+            }
+            "-h" | "--help" => {
+                println!("Usage: avtui [-c|--config <path>]");
+                std::process::exit(0);
+            }
+            _ => match arg.strip_prefix("--config=") {
+                Some(path) => config_path = Some(PathBuf::from(path)),
+                None => return Err(format!("Unknown argument: {arg}")),
+            },
+        }
+    }
+    Ok(config_path)
+}
+
 fn main() -> color_eyre::Result<()> {
+    let config_path = match parse_args() {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("{e}\nUsage: avtui [-c|--config <path>]");
+            std::process::exit(2);
+        }
+    };
     // Printed before the TUI starts, so stderr is still safe to use here
     match init_logging() {
         Ok(_) => info!("Starting avtui v{}", env!("CARGO_PKG_VERSION")),
         Err(e) => eprintln!("Logging disabled: {e}"),
     }
     color_eyre::install()?;
-    app()?;
+    let config_path = match config_path {
+        Some(path) => path,
+        None => confy::get_configuration_file_path("avtui", None)?,
+    };
+    info!("Using config {}", config_path.display());
+    app(&config_path)?;
     Ok(())
 }
 
-fn app() -> std::io::Result<()> {
+fn app(config_path: &Path) -> std::io::Result<()> {
     let mut terminal = init_terminal();
-    let mut state: State = match confy::load("avtui", None) {
+    let mut state: State = match confy::load_path(config_path) {
         Ok(state) => state,
         Err(_) => {
             warn!("Failed to load config, backing up last config before initializing new");
-            if let Ok(path) = confy::get_configuration_file_path("avtui", None) {
-                let backup_file_name = format!("backup_{}.toml", Local::now().timestamp());
-                rename(&path, &path.with_file_name(backup_file_name)).unwrap_or_else(|e| {
-                    warn!("Failed to backup last config: {}", e);
-                });
-            }
+            let backup_file_name = format!("backup_{}.toml", Local::now().timestamp());
+            rename(config_path, config_path.with_file_name(backup_file_name)).unwrap_or_else(|e| {
+                warn!("Failed to backup last config: {}", e);
+            });
             Default::default()
         }
     };
@@ -133,7 +167,7 @@ fn app() -> std::io::Result<()> {
         terminal.draw(|frame| render(&state, frame))?;
         state.just_copied_commandline = false;
         handle_event(&crossterm::event::read()?, &mut state, &mut terminal);
-        confy::store("avtui", None, &state).unwrap();
+        confy::store_path(config_path, &state).unwrap();
         if state.should_exit {
             info!("Exiting avtui");
             restore_terminal();
