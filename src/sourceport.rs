@@ -341,11 +341,10 @@ mod tests {
             command: None,
         };
         let work_dir = Path::new("/cfg/profiles/p");
-        let screenshots = format!(
-            "--filesystem={}",
-            get_screenshots_folder(&sp, work_dir).unwrap().display()
-        );
-        assert!(screenshots.ends_with("/Screenshots/UZDoom"));
+        let screenshots_dir = get_screenshots_folder(&sp, work_dir).unwrap();
+        // by components, as Windows joins with `\`
+        assert!(screenshots_dir.ends_with("Screenshots/UZDoom"));
+        let screenshots = format!("--filesystem={}", screenshots_dir.display());
         let files = [
             "/iwads/doom2.wad",
             "/pwads/a.wad",
