@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn config_roundtrip_and_legacy_string() {
-        let dir = std::env::temp_dir().join(format!("avtui-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("idtome-test-{}", std::process::id()));
         let path = dir.join("config.toml");
         let config = Config {
             profiles: vec![

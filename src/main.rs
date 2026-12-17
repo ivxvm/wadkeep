@@ -106,7 +106,7 @@ fn parse_args() -> Result<Option<PathBuf>, String> {
                 config_path = Some(PathBuf::from(path));
             }
             "-h" | "--help" => {
-                println!("Usage: avtui [-c|--config <path>]");
+                println!("Usage: idtome [-c|--config <path>]");
                 std::process::exit(0);
             }
             _ => match arg.strip_prefix("--config=") {
@@ -122,19 +122,19 @@ fn main() -> color_eyre::Result<()> {
     let config_path = match parse_args() {
         Ok(path) => path,
         Err(e) => {
-            eprintln!("{e}\nUsage: avtui [-c|--config <path>]");
+            eprintln!("{e}\nUsage: idtome [-c|--config <path>]");
             std::process::exit(2);
         }
     };
     // Printed before the TUI starts, so stderr is still safe to use here
     match init_logging() {
-        Ok(_) => info!("Starting avtui v{}", env!("CARGO_PKG_VERSION")),
+        Ok(_) => info!("Starting idtome v{}", env!("CARGO_PKG_VERSION")),
         Err(e) => eprintln!("Logging disabled: {e}"),
     }
     color_eyre::install()?;
     let config_path = match config_path {
         Some(path) => path,
-        None => confy::get_configuration_file_path("avtui", None)?,
+        None => confy::get_configuration_file_path("idtome", None)?,
     };
     info!("Using config {}", config_path.display());
     app(&config_path)?;
@@ -161,7 +161,7 @@ fn app(config_path: &Path) -> std::io::Result<()> {
     if state.screenshot_folder.is_empty() {
         state.screenshot_folder = dirs::picture_dir()
             .or_else(|| dirs::home_dir())
-            .map(|p| p.join("avtui/").display().to_string())
+            .map(|p| p.join("idtome/").display().to_string())
             .unwrap_or_default();
     }
     if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
@@ -177,7 +177,7 @@ fn app(config_path: &Path) -> std::io::Result<()> {
         handle_event(&crossterm::event::read()?, &mut state, &mut terminal);
         confy::store_path(config_path, &state).unwrap();
         if state.should_exit {
-            info!("Exiting avtui");
+            info!("Exiting idtome");
             restore_terminal();
             break Ok(());
         }

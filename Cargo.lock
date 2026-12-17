@@ -98,27 +98,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "avtui"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "chrono",
- "color-eyre",
- "confy",
- "crossterm",
- "crustywad",
- "dirs",
- "educe",
- "fern",
- "log",
- "ratatui",
- "ratatui-explorer",
- "regex",
- "serde",
- "shlex",
-]
-
-[[package]]
 name = "backtrace"
 version = "0.3.76"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -871,6 +850,27 @@ name = "ident_case"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
+
+[[package]]
+name = "idtome"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "chrono",
+ "color-eyre",
+ "confy",
+ "crossterm",
+ "crustywad",
+ "dirs",
+ "educe",
+ "fern",
+ "log",
+ "ratatui",
+ "ratatui-explorer",
+ "regex",
+ "serde",
+ "shlex",
+]
 
 [[package]]
 name = "image"
