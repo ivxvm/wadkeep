@@ -26,7 +26,7 @@ use crate::{
     components::hints::{border_hints, render_hints, split_off_hints},
     components::text_input::{TextInput, TextInputAction},
     helpers::{cycle, ellipsize_path, init_terminal, restore_terminal, wrap_index_offset},
-    levelstat::{clear_levelstat, read_levelstat},
+    levelstat::{LevelstatSession, clear_levelstat, read_levelstat},
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::Screen,
     screens::iwad_picker::open_iwad_picker,
@@ -99,11 +99,16 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         )
     });
 
-    let main_layout =
-        MainLayout::build(main_area, active_profile_files.len(), |width, collapsed| {
+    let has_levelstat = active_profile.is_some_and(Profile::has_levelstat);
+    let main_layout = MainLayout::build(
+        main_area,
+        active_profile_files.len(),
+        has_levelstat,
+        |width, collapsed| {
             let inner_width = width.saturating_sub(SECTION_CHROME);
             commandline_input.height(&commandline_prefix(collapsed), inner_width) + SECTION_CHROME
-        });
+        },
+    );
 
     let profiles_block = Block::bordered()
         .border_style(state.theme.block_border)
@@ -273,11 +278,11 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     // Side by side, or sharing one area and toggled with S
     let (stats_area, levelstat_area) = match main_layout.levelstat_area {
         Some(levelstat_area) => (Some(main_layout.stats_area), Some(levelstat_area)),
-        None if state.show_levelstat => (None, Some(main_layout.stats_area)),
+        None if has_levelstat && state.show_levelstat => (None, Some(main_layout.stats_area)),
         None => (Some(main_layout.stats_area), None),
     };
     let stats_section_title = |label: String| -> Line {
-        if main_layout.levelstat_area.is_some() {
+        if !has_levelstat || main_layout.levelstat_area.is_some() {
             Line::from(format!(" {label} ").set_style(state.theme.block_header))
         } else {
             Line::from(vec![
@@ -340,7 +345,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             state,
             frame,
             levelstat_area,
-            active_profile,
+            active_profile.map_or(&[][..], |p| &p.levelstats),
             stats_section_title,
         );
     }
@@ -461,23 +466,19 @@ fn render_levelstat<'a>(
     state: &State,
     frame: &mut Frame,
     area: Rect,
-    profile: Option<&Profile>,
+    sessions: &[LevelstatSession],
     section_title: impl Fn(String) -> Line<'a>,
 ) {
-    let sessions = profile.map_or(&[][..], |p| &p.levelstats);
-    let selected_idx =
-        (sessions.len().checked_sub(1)).map(|last| last - state.levelstat_offset.min(last));
-    let session = selected_idx.and_then(|i| sessions.get(i));
-    let title = match (session, selected_idx) {
-        (Some(session), Some(idx)) => {
-            let started_at = session.started_at.format(STATS_DATE_FORMAT);
-            if sessions.len() > 1 {
-                format!("Levelstat [{}/{}] ({started_at})", idx + 1, sessions.len())
-            } else {
-                format!("Levelstat ({started_at})")
-            }
-        }
-        _ => "Levelstat".to_string(),
+    let Some(last) = sessions.len().checked_sub(1) else {
+        return;
+    };
+    let idx = last - state.levelstat_offset.min(last);
+    let session = &sessions[idx];
+    let started_at = session.started_at.format(STATS_DATE_FORMAT);
+    let title = if sessions.len() > 1 {
+        format!("Levelstat [{}/{}] ({started_at})", idx + 1, sessions.len())
+    } else {
+        format!("Levelstat ({started_at})")
     };
     let mut block = Block::bordered()
         .border_style(state.theme.block_border)
@@ -489,28 +490,13 @@ fn render_levelstat<'a>(
     }
     let inner_area = block.inner(area);
     frame.render_widget(block, area);
-    let lines: Vec<Line> = match session {
-        Some(session) => {
-            let skipped = session
-                .lines
-                .len()
-                .saturating_sub(inner_area.height as usize);
-            (session.lines.iter().skip(skipped))
-                .map(|l| l.as_str().set_style(state.theme.stat_primary).into())
-                .collect()
-        }
-        None => {
-            let supported = profile
-                .and_then(|p| p.sourceport.as_ref())
-                .is_some_and(Sourceport::supports_levelstat);
-            let message = if supported {
-                "No levels completed yet"
-            } else {
-                "Not supported by sourceport"
-            };
-            vec![message.set_style(state.theme.wrapper_off).into()]
-        }
-    };
+    let skipped = session
+        .lines
+        .len()
+        .saturating_sub(inner_area.height as usize);
+    let lines: Vec<Line> = (session.lines.iter().skip(skipped))
+        .map(|l| l.as_str().set_style(state.theme.stat_primary).into())
+        .collect();
     frame.render_widget(List::new(lines), inner_area);
 }
 
@@ -695,7 +681,11 @@ pub fn handle_main_screen_event(
                             profile.primerun_mode = cycle(&WrapperMode::ALL, profile.primerun_mode);
                         }
                     }
-                    KeyCode::Char('s') if profiles_count > 0 => {
+                    KeyCode::Char('s')
+                        if active_profile
+                            .as_deref()
+                            .is_some_and(Profile::has_levelstat) =>
+                    {
                         state.show_levelstat = !state.show_levelstat;
                     }
                     KeyCode::Char('[') if profiles_count > 0 => {

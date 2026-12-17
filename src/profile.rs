@@ -147,6 +147,15 @@ impl Profile {
         Some(cmd)
     }
 
+    /// Has saved levelstat sessions and a port that still writes them.
+    pub fn has_levelstat(&self) -> bool {
+        !self.levelstats.is_empty()
+            && self
+                .sourceport
+                .as_ref()
+                .is_some_and(Sourceport::supports_levelstat)
+    }
+
     pub fn display_title(&self) -> &str {
         self.title.as_deref().unwrap_or(&self.computed_title)
     }

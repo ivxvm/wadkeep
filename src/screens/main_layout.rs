@@ -24,7 +24,7 @@ pub struct MainLayout {
     pub files_area: Rect,
     pub wrappers_area: Rect,
     pub stats_area: Rect,
-    /// Beside stats if both fit, else they share `stats_area`
+    /// Beside stats if both fit, else they share `stats_area`; `None` without levelstat too
     pub levelstat_area: Option<Rect>,
     pub commandline_area: Rect,
     pub options_area: Rect,
@@ -43,6 +43,7 @@ impl MainLayout {
     pub fn build(
         area: Rect,
         files_count: usize,
+        with_levelstat: bool,
         commandline_height: impl Fn(u16, bool) -> u16,
     ) -> Self {
         let [mut profiles_area, details_area] = Layout::horizontal([Fill(1); 2]).areas(area);
@@ -114,7 +115,7 @@ impl MainLayout {
         ])
         .areas(details_top_area);
         let (stats_area, levelstat_area) =
-            if stats_area.width >= STATS_SPLIT_WIDTH + LEVELSTAT_MIN_WIDTH {
+            if with_levelstat && stats_area.width >= STATS_SPLIT_WIDTH + LEVELSTAT_MIN_WIDTH {
                 let [stats, levelstat] =
                     Layout::horizontal([Length(STATS_SPLIT_WIDTH), Fill(1)]).areas(stats_area);
                 (stats, Some(levelstat))
