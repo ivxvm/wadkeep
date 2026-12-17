@@ -1,5 +1,6 @@
 pub mod file_browser;
 pub mod file_manager;
+pub mod iwad_picker;
 mod main_layout;
 pub mod main_screen;
 pub mod proton_picker;
@@ -14,6 +15,7 @@ pub enum Screen {
     SourceportPicker,
     SourceportFileBrowser,
     FlatpakPicker,
+    IwadPicker,
     IwadFileBrowser,
     FileManager,
     ScreenshotFolderBrowser,

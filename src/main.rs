@@ -6,7 +6,11 @@ use log::{info, warn};
 use ratatui::{DefaultTerminal, Frame};
 use ratatui_explorer::FileExplorer;
 use serde::{Deserialize, Serialize};
-use std::{cell::Cell, fs::rename, path::{Path, PathBuf}};
+use std::{
+    cell::Cell,
+    fs::rename,
+    path::{Path, PathBuf},
+};
 
 mod components;
 mod helpers;
@@ -21,7 +25,7 @@ use helpers::*;
 use logging::*;
 use profile::{Profile, ProfileSorting};
 use screens::{
-    Screen, file_browser::*, file_manager::*, main_screen::*, proton_picker::*,
+    Screen, file_browser::*, file_manager::*, iwad_picker::*, main_screen::*, proton_picker::*,
     sourceport_picker::*,
 };
 use screenshots::{ScreenshotAction, ScreenshotMode};
@@ -42,6 +46,10 @@ struct State {
     active_sourceport_idx: usize,
     #[serde(skip)]
     profile_sourceports: Vec<(Sourceport, usize)>,
+    #[serde(skip)]
+    active_iwad_idx: usize,
+    #[serde(skip)]
+    profile_iwads: Vec<(String, usize)>,
     #[serde(skip)]
     active_flatpak_idx: usize,
     #[serde(skip)]
@@ -178,31 +186,29 @@ fn app(config_path: &Path) -> std::io::Result<()> {
 
 fn render(state: &State, frame: &mut Frame) {
     match state.active_screen {
-        Screen::Main => {
-            render_main_screen(state, frame);
-        }
+        Screen::Main => render_main_screen(state, frame),
         Screen::SourceportPicker => render_sourceport_picker_screen(state, frame),
         Screen::FlatpakPicker => render_flatpak_picker_screen(state, frame),
-        Screen::SourceportFileBrowser
-        | Screen::IwadFileBrowser
-        | Screen::ScreenshotFolderBrowser => render_file_browser_screen(state, frame),
+        Screen::IwadPicker => render_iwad_picker_screen(state, frame),
         Screen::FileManager => match state.active_file_manager_screen {
             FileManagerScreen::Main => render_file_manager_screen(state, frame),
             _ => render_file_browser_screen(state, frame),
         },
-        Screen::ProtonPicker => {
-            render_proton_picker_screen(state, frame);
-        }
+        Screen::ProtonPicker => render_proton_picker_screen(state, frame),
+        Screen::SourceportFileBrowser
+        | Screen::IwadFileBrowser
+        | Screen::ScreenshotFolderBrowser => render_file_browser_screen(state, frame),
     }
 }
 
 fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerminal) {
     match state.active_screen {
         Screen::Main => handle_main_screen_event(&event, &mut state, terminal),
-        Screen::FileManager => handle_file_manager_event(&event, &mut state),
-        Screen::ProtonPicker => handle_proton_picker_event(&event, &mut state),
         Screen::SourceportPicker => handle_sourceport_picker_event(&event, &mut state),
         Screen::FlatpakPicker => handle_flatpak_picker_event(&event, &mut state),
+        Screen::IwadPicker => handle_iwad_picker_event(&event, &mut state),
+        Screen::FileManager => handle_file_manager_event(&event, &mut state),
+        Screen::ProtonPicker => handle_proton_picker_event(&event, &mut state),
         Screen::SourceportFileBrowser
         | Screen::IwadFileBrowser
         | Screen::ScreenshotFolderBrowser => {
@@ -216,6 +222,7 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                     KeyCode::Esc | KeyCode::Char('q') => {
                         state.active_screen = match state.active_screen {
                             Screen::SourceportFileBrowser => Screen::SourceportPicker,
+                            Screen::IwadFileBrowser => iwad_file_browser_back_screen(state),
                             _ => Screen::Main,
                         };
                     }

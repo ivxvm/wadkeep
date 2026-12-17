@@ -28,6 +28,7 @@ use crate::{
     helpers::{cycle, ellipsize_path, init_terminal, restore_terminal, wrap_index_offset},
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::Screen,
+    screens::iwad_picker::open_iwad_picker,
     screens::main_layout::{MainLayout, SECTION_CHROME},
     screens::proton_picker::find_installed_proton_runners,
     screens::sourceport_picker::open_sourceport_picker,
@@ -558,14 +559,7 @@ pub fn handle_main_screen_event(
                         open_sourceport_picker(state);
                     }
                     KeyCode::Char('2') if profiles_count > 0 => {
-                        cd_to_path_or_home(
-                            &mut state.file_explorer,
-                            active_profile
-                                .and_then(|p| p.iwad.as_ref())
-                                .or(state.last_iwad_path.as_ref())
-                                .cloned(),
-                        );
-                        state.active_screen = Screen::IwadFileBrowser;
+                        open_iwad_picker(state);
                     }
                     KeyCode::Char('f')
                         if k.modifiers.contains(KeyModifiers::ALT) && profiles_count > 0 =>
