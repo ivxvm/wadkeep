@@ -92,29 +92,34 @@ impl Sourceport {
         }
     }
 
-    /// Leading argv: the executable itself, or `flatpak run <id>` granting the sandbox
-    /// access to the folders holding `game_files` and to its screenshots folder.
-    pub fn argv<'a>(&self, game_files: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    /// Leading argv: the executable itself, or `flatpak run <id>` in `work_dir`, granting
+    /// the sandbox access to it, to the folders holding `game_files` and to its screenshots folder.
+    pub fn argv<'a>(
+        &self,
+        work_dir: &Path,
+        game_files: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<String> {
         match self {
             Sourceport::Executable(path) => vec![path.clone()],
             Sourceport::Flatpak {
                 flatpak, command, ..
             } => {
-                let data_dir = self.flatpak_data_dir();
-                let screenshots_dir = get_screenshots_folder(self)
-                    .filter(|d| data_dir.as_ref().is_none_or(|data| !d.starts_with(data)));
+                let screenshots_dir = get_screenshots_folder(self, work_dir);
                 let mut dirs: Vec<PathBuf> = Vec::new();
                 let game_dirs = game_files.into_iter().filter_map(|f| Path::new(f).parent());
-                for dir in game_dirs.map(Path::to_path_buf).chain(screenshots_dir) {
+                let all_dirs = game_dirs
+                    .map(Path::to_path_buf)
+                    .chain([work_dir.to_path_buf()])
+                    .chain(screenshots_dir);
+                for dir in all_dirs {
                     if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
                         dirs.push(dir);
                     }
                 }
-                let cwd = data_dir.map(|d| format!("--cwd={}", d.display()));
                 ["flatpak", "run"]
                     .into_iter()
                     .map(String::from)
-                    .chain(cwd)
+                    .chain([format!("--cwd={}", work_dir.display())])
                     .chain(dirs.iter().map(|d| format!("--filesystem={}", d.display())))
                     .chain(command.iter().map(|c| format!("--command={c}")))
                     .chain([flatpak.clone()])
@@ -123,23 +128,30 @@ impl Sourceport {
         }
     }
 
-    /// The app's persistent folder, `~/.var/app/<id>`; also its cwd, so ports saving
-    /// screenshots to the cwd keep them there.
-    pub fn flatpak_data_dir(&self) -> Option<PathBuf> {
-        match self {
-            Sourceport::Executable(_) => None,
-            Sourceport::Flatpak { flatpak, .. } => {
-                dirs::home_dir().map(|h| h.join(".var/app").join(flatpak))
-            }
+    /// Ports known to write levelstat.txt to their cwd when run with `-levelstat`.
+    pub fn supports_levelstat(&self) -> bool {
+        const PORTS: [&str; 6] = [
+            "dsda-doom",
+            "prboom-plus",
+            "woof",
+            "nugget-doom",
+            "crispy-doom",
+            "crispy-heretic",
+        ];
+        let name = match self {
+            Sourceport::Executable(path) => Path::new(path)
+                .file_name()
+                .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned()),
+            Sourceport::Flatpak {
+                flatpak, command, ..
+            } => match command.as_deref() {
+                Some(command) => command.to_string(),
+                None if flatpak == "io.github.fabiangreffrath.Doom" => "crispy-doom".to_string(),
+                None => flatpak.clone(),
+            },
         }
-    }
-
-    /// Executable's folder; flatpaks get theirs via `--cwd`.
-    pub fn working_dir(&self) -> Option<&Path> {
-        match self {
-            Sourceport::Executable(path) => Path::new(path).parent(),
-            Sourceport::Flatpak { .. } => None,
-        }
+        .to_lowercase();
+        PORTS.iter().any(|port| name.contains(port))
     }
 
     pub fn executable_path(&self) -> Option<&str> {
@@ -328,11 +340,10 @@ mod tests {
             name: None,
             command: None,
         };
-        let cwd = format!("--cwd={}", sp.flatpak_data_dir().unwrap().display());
-        assert!(cwd.ends_with("/.var/app/org.zdoom.UZDoom"));
+        let work_dir = Path::new("/cfg/profiles/p");
         let screenshots = format!(
             "--filesystem={}",
-            get_screenshots_folder(&sp).unwrap().display()
+            get_screenshots_folder(&sp, work_dir).unwrap().display()
         );
         assert!(screenshots.ends_with("/Screenshots/UZDoom"));
         let files = [
@@ -342,34 +353,59 @@ mod tests {
             "rel.wad",
         ];
         assert_eq!(
-            sp.argv(files),
+            sp.argv(work_dir, files),
             [
                 "flatpak",
                 "run",
-                &cwd,
+                "--cwd=/cfg/profiles/p",
                 "--filesystem=/iwads",
                 "--filesystem=/pwads",
+                "--filesystem=/cfg/profiles/p",
                 &screenshots,
                 "org.zdoom.UZDoom"
             ]
         );
+        // screenshots go to the cwd, granted once
         let sp = Sourceport::Flatpak {
             flatpak: "io.github.fabiangreffrath.Doom".into(),
             name: None,
             command: Some("crispy-heretic".into()),
         };
-        let cwd = format!("--cwd={}", sp.flatpak_data_dir().unwrap().display());
         assert_eq!(
-            sp.argv(["/iwads/heretic.wad"]),
+            sp.argv(work_dir, ["/iwads/heretic.wad"]),
             [
                 "flatpak",
                 "run",
-                &cwd,
+                "--cwd=/cfg/profiles/p",
                 "--filesystem=/iwads",
+                "--filesystem=/cfg/profiles/p",
                 "--command=crispy-heretic",
                 "io.github.fabiangreffrath.Doom"
             ]
         );
+    }
+
+    #[test]
+    fn levelstat_support() {
+        let exe = |p: &str| Sourceport::Executable(p.into());
+        let flatpak = |id: &str, command: Option<&str>| Sourceport::Flatpak {
+            flatpak: id.into(),
+            name: None,
+            command: command.map(String::from),
+        };
+        assert!(exe("/usr/bin/dsda-doom").supports_levelstat());
+        assert!(exe("/opt/Woof-15.0.0-x86_64.AppImage").supports_levelstat());
+        assert!(exe("/games/nugget-doom.exe").supports_levelstat());
+        assert!(!exe("/usr/bin/crispy-hexen").supports_levelstat());
+        assert!(!exe("/usr/bin/uzdoom").supports_levelstat());
+        assert!(flatpak("io.github.fabiangreffrath.Doom", None).supports_levelstat());
+        assert!(
+            flatpak("io.github.fabiangreffrath.Doom", Some("crispy-heretic")).supports_levelstat()
+        );
+        assert!(
+            !flatpak("io.github.fabiangreffrath.Doom", Some("crispy-hexen")).supports_levelstat()
+        );
+        assert!(!flatpak("org.zdoom.UZDoom", None).supports_levelstat());
     }
 
     #[test]

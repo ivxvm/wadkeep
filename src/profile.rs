@@ -2,9 +2,13 @@ use chrono::prelude::*;
 use crustywad::Wad;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::{path::Path, process::Command, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
 
-use crate::sourceport::Sourceport;
+use crate::{levelstat::LevelstatSession, sourceport::Sourceport};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum WrapperMode {
@@ -43,6 +47,9 @@ pub struct Profile {
     pub primerun_mode: Option<WrapperMode>,
     pub umu_protonpath: Option<String>,
     pub extra_args: Option<String>,
+    /// Oldest first
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub levelstats: Vec<LevelstatSession>,
     #[serde(skip)]
     pub primary_file: Option<String>,
     #[serde(skip)]
@@ -76,7 +83,12 @@ impl Profile {
         self.is_initialized = true;
     }
 
-    pub fn build_cmd(&self, include_extra: bool) -> Option<Command> {
+    /// The port's cwd, named after `created_at`, which identifies the profile.
+    pub fn work_dir(&self, profiles_dir: &Path) -> PathBuf {
+        profiles_dir.join(self.created_at.format("%Y-%m-%d_%H-%M-%S_%3f").to_string())
+    }
+
+    pub fn build_cmd(&self, profiles_dir: &Path, include_extra: bool) -> Option<Command> {
         let sourceport = self.sourceport.as_ref()?;
         let iwad = self.iwad.as_ref()?;
         let mut argv: Vec<String> = Vec::new();
@@ -90,7 +102,8 @@ impl Profile {
             argv.push("umu-run".into());
         }
         let game_files = std::iter::once(iwad).chain(&self.files).map(String::as_str);
-        argv.extend(sourceport.argv(game_files));
+        let work_dir = self.work_dir(profiles_dir);
+        argv.extend(sourceport.argv(&work_dir, game_files));
         argv.push("-iwad".into());
         argv.push(iwad.clone());
         let (patches, pwads): (Vec<&str>, Vec<&str>) = self
@@ -106,13 +119,13 @@ impl Profile {
             argv.push("-deh".into());
             argv.extend(patches.into_iter().map(String::from));
         }
+        if sourceport.supports_levelstat()
+            && !self.extra_args_list().iter().any(|a| a == "-levelstat")
+        {
+            argv.push("-levelstat".into());
+        }
         let mut cmd = Command::new(&argv[0]);
-        cmd.current_dir(
-            sourceport
-                .working_dir()
-                .filter(|d| !d.as_os_str().is_empty())
-                .unwrap_or(Path::new(".")),
-        );
+        cmd.current_dir(work_dir);
         cmd.args(&argv[1..]);
         if include_extra {
             cmd.args(self.extra_args_list());

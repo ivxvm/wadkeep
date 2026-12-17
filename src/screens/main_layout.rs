@@ -8,6 +8,10 @@ pub const SECTION_CHROME: u16 = 4; // Borders + padding
 const OPTIONS_HEIGHT: u16 = 5 + SECTION_CHROME;
 const WRAPPERS_HEIGHT: u16 = 3 + SECTION_CHROME;
 const STATS_HEIGHT: u16 = 5 + SECTION_CHROME;
+// Fits "Last played: 06 Aug 2026, 12:32"
+const STATS_SPLIT_WIDTH: u16 = 31 + SECTION_CHROME;
+// Fits a typical levelstat line, e.g. "MAP01 -  0:32.11 ( 0:32)  K: 20/20   I:  5/9   S: 1/2"
+const LEVELSTAT_MIN_WIDTH: u16 = 54 + SECTION_CHROME;
 // One content line; with less room a shrinkable section is hidden
 const SHRUNK_MIN_HEIGHT: u16 = 1 + SECTION_CHROME;
 // Below this, the base commandline collapses to make room for profiles
@@ -20,6 +24,8 @@ pub struct MainLayout {
     pub files_area: Rect,
     pub wrappers_area: Rect,
     pub stats_area: Rect,
+    /// Beside stats if both fit, else they share `stats_area`
+    pub levelstat_area: Option<Rect>,
     pub commandline_area: Rect,
     pub options_area: Rect,
     /// Base commandline is shown as "..." so that extra args fit
@@ -107,6 +113,14 @@ impl MainLayout {
             Length(stats_height),
         ])
         .areas(details_top_area);
+        let (stats_area, levelstat_area) =
+            if stats_area.width >= STATS_SPLIT_WIDTH + LEVELSTAT_MIN_WIDTH {
+                let [stats, levelstat] =
+                    Layout::horizontal([Length(STATS_SPLIT_WIDTH), Fill(1)]).areas(stats_area);
+                (stats, Some(levelstat))
+            } else {
+                (stats_area, None)
+            };
 
         Self {
             profiles_area,
@@ -115,6 +129,7 @@ impl MainLayout {
             files_area,
             wrappers_area,
             stats_area,
+            levelstat_area,
             commandline_area,
             options_area,
             commandline_collapsed,

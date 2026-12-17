@@ -14,6 +14,7 @@ use std::{
 
 mod components;
 mod helpers;
+mod levelstat;
 mod logging;
 mod profile;
 mod screens;
@@ -71,6 +72,15 @@ struct State {
     profiles_page_size: Cell<usize>,
     #[serde(skip)]
     just_copied_commandline: bool,
+    /// Profiles' work dirs go here, beside the config file
+    #[serde(skip)]
+    profiles_dir: PathBuf,
+    /// Levelstat replaces stats when they don't fit side by side
+    #[serde(skip)]
+    show_levelstat: bool,
+    /// Sessions back from the latest
+    #[serde(skip)]
+    levelstat_offset: usize,
     #[serde(skip)]
     #[educe(Default(expression = new_file_explorer()))]
     file_explorer: FileExplorer,
@@ -158,6 +168,10 @@ fn app(config_path: &Path) -> std::io::Result<()> {
     state.active_file_idx = 0;
     state.active_proton_idx = 0;
     state.active_screen = Screen::Main;
+    state.profiles_dir = std::path::absolute(config_path)?
+        .parent()
+        .map_or_else(PathBuf::new, Path::to_path_buf)
+        .join("profiles");
     if state.screenshot_folder.is_empty() {
         state.screenshot_folder = dirs::picture_dir()
             .or_else(|| dirs::home_dir())

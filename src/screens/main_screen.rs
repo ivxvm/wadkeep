@@ -6,10 +6,10 @@ use ratatui::{
     DefaultTerminal, Frame,
     layout::{
         Constraint::{Fill, Length},
-        Layout,
+        Layout, Rect,
     },
     style::{Styled, Stylize},
-    text::{Line, Span},
+    text::Line,
     widgets::{Block, List, ListState, Padding},
 };
 use std::{
@@ -23,9 +23,10 @@ use crate::{
     State,
     components::confirmation::{Confirmation, render_confirmation},
     components::file_explorer::cd_to_path_or_home,
-    components::hints::{hint_key_span, hint_spans, render_hints, split_off_hints},
+    components::hints::{border_hints, render_hints, split_off_hints},
     components::text_input::{TextInput, TextInputAction},
     helpers::{cycle, ellipsize_path, init_terminal, restore_terminal, wrap_index_offset},
+    levelstat::{clear_levelstat, read_levelstat},
     profile::{Profile, ProfileSorting, WrapperMode},
     screens::Screen,
     screens::iwad_picker::open_iwad_picker,
@@ -78,7 +79,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let active_profile_files = active_profile.map(|p| p.files.clone()).unwrap_or_default();
 
     let base_commandline = active_profile
-        .and_then(|p| p.build_cmd(false))
+        .and_then(|p| p.build_cmd(&state.profiles_dir, false))
         .map(|c| format!("{:?}", c))
         .unwrap_or_default();
     let commandline_prefix = |collapsed: bool| {
@@ -269,90 +270,103 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         wrappers_block.inner(main_layout.wrappers_area),
     );
 
-    // TODO: use and parse levelstat with supported sourceports
-    let stats_block = Block::bordered()
-        .border_style(state.theme.block_border)
-        .padding(Padding::uniform(1))
-        .title(" Stats ".set_style(state.theme.block_header));
-    frame.render_widget(&stats_block, main_layout.stats_area);
-    frame.render_widget(
-        List::new(vec![
-            Line::from(vec![
-                "Last session:   ".into(),
-                active_profile
-                    .map_or_else(
-                        || "-".to_string(),
-                        |p| format_playtime(p.last_session_playtime),
-                    )
-                    .set_style(state.theme.stat_secondary),
-            ]),
-            Line::from(vec![
-                "Total playtime: ".into(),
-                active_profile
-                    .map_or_else(|| "-".to_string(), |p| format_playtime(p.total_playtime))
-                    .set_style(state.theme.stat_primary),
-            ]),
-            Line::from(vec![]),
-            Line::from(vec![
-                "Last played: ".into(),
-                active_profile
-                    .and_then(|p| p.last_played)
-                    .map_or_else(
-                        || "Never".to_string(),
-                        |lp| lp.format(STATS_DATE_FORMAT).to_string(),
-                    )
-                    .set_style(state.theme.stat_secondary),
-            ]),
-            Line::from(vec![
-                "Created:     ".into(),
-                active_profile
-                    .map_or_else(
-                        || "-".to_string(),
-                        |p| p.created_at.format(STATS_DATE_FORMAT).to_string(),
-                    )
-                    .set_style(state.theme.stat_primary),
-            ]),
-        ]),
-        stats_block.inner(main_layout.stats_area),
-    );
-    let commandline_hints_with = |compact: bool| {
-        let hint = |key, label| -> Vec<Span> {
-            if compact {
-                vec![hint_key_span(&state.theme, key)]
-            } else {
-                hint_spans(&state.theme, key, label).into()
-            }
-        };
-        let mut spans: Vec<Span> = Vec::new();
-        if !is_editing {
-            spans.push(" ".into());
-            spans.extend(hint("E", "Extra"));
-            spans.push(" ".into());
-            if state.just_copied_commandline {
-                spans.push(
-                    " Copied! "
-                        .set_style(state.theme.option_primary)
-                        .bg(state.theme.hint_bg),
-                );
-            } else {
-                spans.extend(hint("C", "Copy"));
-            }
-            spans.push(" ".into());
-        }
-        Line::from(spans)
+    // Side by side, or sharing one area and toggled with S
+    let (stats_area, levelstat_area) = match main_layout.levelstat_area {
+        Some(levelstat_area) => (Some(main_layout.stats_area), Some(levelstat_area)),
+        None if state.show_levelstat => (None, Some(main_layout.stats_area)),
+        None => (Some(main_layout.stats_area), None),
     };
-    let max_hints_width =
-        (main_layout.commandline_area.width as usize).saturating_sub(2 /* corners */);
-    let commandline_hints = Some(commandline_hints_with(false))
-        .filter(|line| line.width() <= max_hints_width)
-        .unwrap_or_else(|| commandline_hints_with(true));
+    let stats_section_title = |label: String| -> Line {
+        if main_layout.levelstat_area.is_some() {
+            Line::from(format!(" {label} ").set_style(state.theme.block_header))
+        } else {
+            Line::from(vec![
+                " S: "
+                    .set_style(state.theme.block_header)
+                    .fg(state.theme.hotkey_fg),
+                format!("{label} ").set_style(state.theme.block_header),
+            ])
+        }
+    };
+    if let Some(stats_area) = stats_area {
+        let stats_block = Block::bordered()
+            .border_style(state.theme.block_border)
+            .padding(Padding::uniform(1))
+            .title(stats_section_title("Stats".to_string()));
+        frame.render_widget(&stats_block, stats_area);
+        frame.render_widget(
+            List::new(vec![
+                Line::from(vec![
+                    "Last session:   ".into(),
+                    active_profile
+                        .map_or_else(
+                            || "-".to_string(),
+                            |p| format_playtime(p.last_session_playtime),
+                        )
+                        .set_style(state.theme.stat_secondary),
+                ]),
+                Line::from(vec![
+                    "Total playtime: ".into(),
+                    active_profile
+                        .map_or_else(|| "-".to_string(), |p| format_playtime(p.total_playtime))
+                        .set_style(state.theme.stat_primary),
+                ]),
+                Line::from(vec![]),
+                Line::from(vec![
+                    "Last played: ".into(),
+                    active_profile
+                        .and_then(|p| p.last_played)
+                        .map_or_else(
+                            || "Never".to_string(),
+                            |lp| lp.format(STATS_DATE_FORMAT).to_string(),
+                        )
+                        .set_style(state.theme.stat_secondary),
+                ]),
+                Line::from(vec![
+                    "Created:     ".into(),
+                    active_profile
+                        .map_or_else(
+                            || "-".to_string(),
+                            |p| p.created_at.format(STATS_DATE_FORMAT).to_string(),
+                        )
+                        .set_style(state.theme.stat_primary),
+                ]),
+            ]),
+            stats_block.inner(stats_area),
+        );
+    }
+    if let Some(levelstat_area) = levelstat_area {
+        render_levelstat(
+            state,
+            frame,
+            levelstat_area,
+            active_profile,
+            stats_section_title,
+        );
+    }
+    let commandline_hints: &[(&str, &str)] = if is_editing {
+        &[]
+    } else {
+        &[("E", "Extra"), ("C", "Copy")]
+    };
+    let copied_status = state.just_copied_commandline.then(|| {
+        let span = " Copied! "
+            .set_style(state.theme.option_primary)
+            .bg(state.theme.hint_bg);
+        ("C", span)
+    });
     let commandline_block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
             " Commandline ".set_style(state.theme.block_header),
         ]))
-        .title_bottom(commandline_hints.right_aligned());
+        .title_bottom(border_hints(
+            &state.theme,
+            commandline_hints,
+            copied_status,
+            main_layout.commandline_area.width,
+        ));
     let commandline_inner_area = commandline_block.inner(main_layout.commandline_area);
     frame.render_widget(commandline_block, main_layout.commandline_area);
     commandline_input.render(
@@ -442,6 +456,64 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     frame.render_widget(List::new(lines), options_inner_area);
 }
 
+/// The selected session's lines as the port wrote them, the latest ones if not all fit.
+fn render_levelstat<'a>(
+    state: &State,
+    frame: &mut Frame,
+    area: Rect,
+    profile: Option<&Profile>,
+    section_title: impl Fn(String) -> Line<'a>,
+) {
+    let sessions = profile.map_or(&[][..], |p| &p.levelstats);
+    let selected_idx =
+        (sessions.len().checked_sub(1)).map(|last| last - state.levelstat_offset.min(last));
+    let session = selected_idx.and_then(|i| sessions.get(i));
+    let title = match (session, selected_idx) {
+        (Some(session), Some(idx)) => {
+            let started_at = session.started_at.format(STATS_DATE_FORMAT);
+            if sessions.len() > 1 {
+                format!("Levelstat [{}/{}] ({started_at})", idx + 1, sessions.len())
+            } else {
+                format!("Levelstat ({started_at})")
+            }
+        }
+        _ => "Levelstat".to_string(),
+    };
+    let mut block = Block::bordered()
+        .border_style(state.theme.block_border)
+        .padding(Padding::uniform(1))
+        .title(section_title(title));
+    if sessions.len() > 1 {
+        let hints = [("[", "Prev"), ("]", "Next")];
+        block = block.title_bottom(border_hints(&state.theme, &hints, None, area.width));
+    }
+    let inner_area = block.inner(area);
+    frame.render_widget(block, area);
+    let lines: Vec<Line> = match session {
+        Some(session) => {
+            let skipped = session
+                .lines
+                .len()
+                .saturating_sub(inner_area.height as usize);
+            (session.lines.iter().skip(skipped))
+                .map(|l| l.as_str().set_style(state.theme.stat_primary).into())
+                .collect()
+        }
+        None => {
+            let supported = profile
+                .and_then(|p| p.sourceport.as_ref())
+                .is_some_and(Sourceport::supports_levelstat);
+            let message = if supported {
+                "No levels completed yet"
+            } else {
+                "Not supported by sourceport"
+            };
+            vec![message.set_style(state.theme.wrapper_off).into()]
+        }
+    };
+    frame.render_widget(List::new(lines), inner_area);
+}
+
 pub fn handle_main_screen_event(
     event: &Event,
     mut state: &mut State,
@@ -514,7 +586,7 @@ pub fn handle_main_screen_event(
                     }
                     KeyCode::Enter => {
                         if let Some(profile) = active_profile
-                            && profile.build_cmd(true).is_some()
+                            && profile.build_cmd(&state.profiles_dir, true).is_some()
                         {
                             // Hints new users that files are added separately, not after Enter
                             if profile.files.is_empty() && profile.last_played.is_none() {
@@ -533,6 +605,7 @@ pub fn handle_main_screen_event(
                     KeyCode::Char('a') => {
                         state.profiles.push(create_new_profile(state));
                         state.active_profile_idx = state.profiles.len() - 1;
+                        state.levelstat_offset = 0;
                     }
                     KeyCode::Char('d') if profiles_count > 0 => {
                         state.pending_confirmation = Some(Confirmation::Delete);
@@ -600,8 +673,8 @@ pub fn handle_main_screen_event(
                         if k.modifiers.contains(KeyModifiers::ALT) {
                             state.color_scheme = cycle(&ThemeType::ALL, state.color_scheme);
                         } else {
-                            if let Some(cmd) =
-                                active_profile.as_deref().and_then(|p| p.build_cmd(true))
+                            if let Some(cmd) = (active_profile.as_deref())
+                                .and_then(|p| p.build_cmd(&state.profiles_dir, true))
                             {
                                 state.just_copied_commandline = true;
                                 state
@@ -621,6 +694,17 @@ pub fn handle_main_screen_event(
                         if let Some(profile) = &mut active_profile {
                             profile.primerun_mode = cycle(&WrapperMode::ALL, profile.primerun_mode);
                         }
+                    }
+                    KeyCode::Char('s') if profiles_count > 0 => {
+                        state.show_levelstat = !state.show_levelstat;
+                    }
+                    KeyCode::Char('[') if profiles_count > 0 => {
+                        let sessions_count = active_profile.map_or(0, |p| p.levelstats.len());
+                        state.levelstat_offset =
+                            (state.levelstat_offset + 1).min(sessions_count.saturating_sub(1));
+                    }
+                    KeyCode::Char(']') if profiles_count > 0 => {
+                        state.levelstat_offset = state.levelstat_offset.saturating_sub(1);
                     }
                     KeyCode::Char('o') if profiles_count > 0 => {
                         if k.modifiers.contains(KeyModifiers::ALT) {
@@ -644,24 +728,28 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
     let Some(profile) = state.profiles.get_mut(state.active_profile_idx) else {
         return;
     };
-    if let Some(mut cmd) = profile.build_cmd(true) {
+    if let Some(mut cmd) = profile.build_cmd(&state.profiles_dir, true) {
         info!(
             "Launching profile \"{}\": {:?}",
             profile.display_title(),
             cmd
         );
-        // flatpak run fails if its --cwd is missing, as it is before the app's first run,
-        // and granting a missing screenshots folder would leave the port unable to save there
-        if let Some(sourceport @ Sourceport::Flatpak { .. }) = &profile.sourceport {
-            let dirs = [
-                sourceport.flatpak_data_dir(),
-                get_screenshots_folder(sourceport),
-            ];
-            for dir in dirs.into_iter().flatten() {
-                if let Err(e) = fs::create_dir_all(&dir) {
-                    warn!("Failed to create {dir:?}: {e}");
-                }
+        let work_dir = profile.work_dir(&state.profiles_dir);
+        // A flatpak's screenshots folder too, as granting a missing one would leave
+        // the port unable to save there
+        let flatpak_screenshots_dir = match &profile.sourceport {
+            Some(sourceport @ Sourceport::Flatpak { .. }) => {
+                get_screenshots_folder(sourceport, &work_dir)
             }
+            _ => None,
+        };
+        for dir in std::iter::once(work_dir.clone()).chain(flatpak_screenshots_dir) {
+            if let Err(e) = fs::create_dir_all(&dir) {
+                warn!("Failed to create {dir:?}: {e}");
+            }
+        }
+        if let Err(e) = clear_levelstat(&work_dir) {
+            warn!("Failed to remove previous levelstat in {work_dir:?}: {e}");
         }
         let started_at = Instant::now();
         let started_at_local = Local::now();
@@ -693,6 +781,15 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
                 format_playtime(MIN_COUNTED_SESSION)
             );
         }
+        match read_levelstat(&work_dir, started_at_local) {
+            Ok(Some(session)) => {
+                info!("Saved levelstat of {} levels", session.lines.len());
+                profile.levelstats.push(session);
+                state.levelstat_offset = 0;
+            }
+            Ok(None) => {}
+            Err(e) => error!("Failed to read levelstat in {work_dir:?}: {e}"),
+        }
         if state.screenshot_action != ScreenshotAction::None {
             let target_folder = match state.screenshot_mode {
                 ScreenshotMode::SingleFolder => PathBuf::from(&state.screenshot_folder),
@@ -700,7 +797,8 @@ fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
                     PathBuf::from(&state.screenshot_folder).join(profile.display_title())
                 }
             };
-            match profile.sourceport.as_ref().and_then(get_screenshots_folder) {
+            match (profile.sourceport.as_ref()).and_then(|sp| get_screenshots_folder(sp, &work_dir))
+            {
                 Some(screenshots_folder) => {
                     if let Err(e) = copy_screenshots(
                         &screenshots_folder,
@@ -731,6 +829,7 @@ fn handle_profile_nav(state: &mut State, offset: i32) {
     }
     state.active_profile_idx =
         wrap_index_offset(state.active_profile_idx, offset, state.profiles.len());
+    state.levelstat_offset = 0;
     let active_profile = &mut state.profiles[state.active_profile_idx];
     if !active_profile.is_initialized {
         active_profile.invalidate();

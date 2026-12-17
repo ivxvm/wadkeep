@@ -81,20 +81,20 @@ fn windows_zdoom_screenshots_folder(exe_dir: &Path, game: &str) -> Option<PathBu
     )
 }
 
-pub fn get_screenshots_folder(sourceport: &Sourceport) -> Option<PathBuf> {
+/// Non-GZDoom ports save to their cwd, `work_dir`.
+pub fn get_screenshots_folder(sourceport: &Sourceport, work_dir: &Path) -> Option<PathBuf> {
     match sourceport {
         Sourceport::Flatpak { flatpak, .. } => match zdoom_game_name(flatpak) {
             // granted access to the host folder at launch
             Some(game) => linux_zdoom_screenshots_folder(game),
-            // others save to their cwd, the app's data dir
-            None => sourceport.flatpak_data_dir(),
+            None => Some(work_dir.to_path_buf()),
         },
         Sourceport::Executable(path) => {
             let path = Path::new(path);
             let exe_dir = path.parent()?;
             let file_name = path.file_name()?.to_string_lossy();
             let Some(game) = zdoom_game_name(&file_name) else {
-                return Some(exe_dir.to_path_buf());
+                return Some(work_dir.to_path_buf());
             };
             if file_name.to_lowercase().ends_with(".exe") {
                 windows_zdoom_screenshots_folder(exe_dir, game)

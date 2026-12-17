@@ -22,6 +22,35 @@ pub fn hint_key_span<'a>(theme: &Theme, key: &str) -> Span<'a> {
     format!(" {key} ").bg(theme.hint_bg).fg(theme.hotkey_fg)
 }
 
+/// Right-aligned hints for a block's bottom border, keys only if labels don't fit
+/// `block_width`. `status` takes the place of the hint with its key, e.g. a "Copied!" notice.
+pub fn border_hints<'a>(
+    theme: &Theme,
+    hints: &[(&str, &str)],
+    status: Option<(&str, Span<'a>)>,
+    block_width: u16,
+) -> Line<'a> {
+    if hints.is_empty() {
+        return Line::default();
+    }
+    let hints_with = |compact: bool| {
+        let mut spans: Vec<Span> = vec![" ".into()];
+        for &(key, label) in hints {
+            match &status {
+                Some((status_key, span)) if *status_key == key => spans.push(span.clone()),
+                _ if compact => spans.push(hint_key_span(theme, key)),
+                _ => spans.extend(hint_spans(theme, key, label)),
+            }
+            spans.push(" ".into());
+        }
+        Line::from(spans).right_aligned()
+    };
+    let max_width = (block_width as usize).saturating_sub(2 /* corners */);
+    Some(hints_with(false))
+        .filter(|line| line.width() <= max_width)
+        .unwrap_or_else(|| hints_with(true))
+}
+
 type HintGroup<'a> = &'a [(&'a str, &'a str)];
 /// Hints on one line of one column
 type HintLine<'a> = HintGroup<'a>;
