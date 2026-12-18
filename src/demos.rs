@@ -1,23 +1,29 @@
 use chrono::prelude::*;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
-
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 /// Ports add it to the `-record` name.
 const DEMO_EXTENSION: &str = "lmp";
 /// Fixed so that copied commandlines work as-is; the file is renamed after the session.
 pub const RECORD_NAME: &str = "demo";
-/// Seconds are enough: a demo is recorded once per session
 const DEMO_DATE_FORMAT: &str = "%Y_%m_%d_%H_%M_%S";
+
+/// `demo.lmp`, or `demo-00000.lmp` and on from Woof-family ports, which start a new demo
+/// whenever the level is reloaded rather than overwrite the last one.
+static RECORDED_DEMO_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^demo(-\d+)?\.lmp$").unwrap());
 
 /// A demo recorded by idtome.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Demo {
     pub path: String,
-    /// Same as the `started_at` of the session's levelstat, which is how the two are linked
+    /// Same as the `started_at` of the session's levelstat, which is how the two are linked;
+    /// shared by all demos recorded in one session
     pub recorded_at: DateTime<Local>,
 }
 
@@ -29,8 +35,15 @@ impl Demo {
             .unwrap_or(&self.path)
     }
 
+    /// Named after `recorded_at`, with or without an attempt number.
     pub fn has_default_name(&self) -> bool {
-        self.stem() == demo_name(self.recorded_at)
+        match self.stem().strip_prefix(&demo_name(self.recorded_at)) {
+            Some("") => true,
+            Some(suffix) => suffix
+                .strip_prefix('_')
+                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())),
+            None => false,
+        }
     }
 }
 
@@ -39,37 +52,34 @@ pub fn demo_name(started_at: DateTime<Local>) -> String {
     started_at.format(DEMO_DATE_FORMAT).to_string()
 }
 
-/// Where the port writes the demo recorded with `-record RECORD_NAME` from `work_dir`, its cwd.
-pub fn recorded_demo_path(work_dir: &Path) -> PathBuf {
-    work_dir.join(RECORD_NAME).with_extension(DEMO_EXTENSION)
+/// Demos the port recorded in `work_dir`, its cwd, with their last modified times, oldest first.
+pub fn recorded_demos(work_dir: &Path) -> Vec<(PathBuf, DateTime<Local>)> {
+    let Ok(entries) = fs::read_dir(work_dir) else {
+        return Vec::new();
+    };
+    let mut demos: Vec<(PathBuf, DateTime<Local>)> = entries
+        .flatten()
+        .filter(|e| RECORDED_DEMO_REGEX.is_match(&e.file_name().to_string_lossy()))
+        .filter_map(|e| {
+            let modified = e.metadata().ok()?.modified().ok()?;
+            Some((e.path(), modified.into()))
+        })
+        .collect();
+    demos.sort_by(|(a_path, a_time), (b_path, b_time)| (a_time, a_path).cmp(&(b_time, b_path)));
+    demos
 }
 
-/// Last modified time of a demo left in `work_dir`, e.g. by a copied commandline.
-pub fn leftover_demo_time(work_dir: &Path) -> Option<DateTime<Local>> {
-    let modified = fs::metadata(recorded_demo_path(work_dir))
-        .ok()?
-        .modified()
-        .ok()?;
-    Some(modified.into())
-}
-
-/// Renames the demo recorded in `work_dir` after `recorded_at`, moving it into `target_dir`
-/// if given. `None` if no demo was recorded.
-pub fn save_recorded_demo(
-    work_dir: &Path,
-    recorded_at: DateTime<Local>,
-    target_dir: Option<&Path>,
-) -> io::Result<Option<PathBuf>> {
-    let recorded = recorded_demo_path(work_dir);
-    if !recorded.exists() {
-        return Ok(None);
-    }
-    let target = target_dir
-        .unwrap_or(work_dir)
-        .join(demo_name(recorded_at))
-        .with_extension(DEMO_EXTENSION);
-    move_file(&recorded, &target)?;
-    Ok(Some(target))
+/// Moves `path` into `dir` as `stem.lmp`, or `stem_2.lmp` and on if that's taken.
+pub fn save_demo_file(path: &Path, dir: &Path, stem: &str) -> io::Result<PathBuf> {
+    let target = (1..)
+        .map(|n| match n {
+            1 => dir.join(format!("{stem}.{DEMO_EXTENSION}")),
+            n => dir.join(format!("{stem}_{n}.{DEMO_EXTENSION}")),
+        })
+        .find(|t| !t.exists())
+        .expect("some attempt number is free");
+    move_file(path, &target)?;
+    Ok(target)
 }
 
 /// The levelstat of the run `demo_path` recorded, saved beside it.
@@ -145,58 +155,58 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("idtome-demos-{}", std::process::id()));
         let work_dir = dir.join("work");
         fs::create_dir_all(&work_dir).unwrap();
+        assert!(recorded_demos(&work_dir).is_empty());
+        for name in [
+            "demo.lmp",
+            "DEMO-00000.lmp",
+            "demo-00001.lmp",
+            "demo.txt",
+            "other.lmp",
+        ] {
+            fs::write(work_dir.join(name), b"demo").unwrap();
+        }
+        let recorded: Vec<String> = recorded_demos(&work_dir)
+            .into_iter()
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(recorded.len(), 3);
+        assert!(recorded.contains(&"DEMO-00000.lmp".to_string()));
+
         let recorded_at = Local.with_ymd_and_hms(2026, 12, 18, 14, 3, 22).unwrap();
-        assert!(
-            save_recorded_demo(&work_dir, recorded_at, None)
-                .unwrap()
-                .is_none()
-        );
-
-        let recorded = recorded_demo_path(&work_dir);
-        assert_eq!(recorded, work_dir.join("demo.lmp"));
-        fs::write(&recorded, b"demo").unwrap();
-        assert!(leftover_demo_time(&work_dir).is_some());
-        let kept = save_recorded_demo(&work_dir, recorded_at, None)
-            .unwrap()
-            .unwrap();
-        assert_eq!(kept, work_dir.join("2026_12_18_14_03_22.lmp"));
-        assert!(leftover_demo_time(&work_dir).is_none());
-
-        fs::write(&recorded, b"demo").unwrap();
+        let stem = demo_name(recorded_at);
+        assert_eq!(stem, "2026_12_18_14_03_22");
         let target_dir = dir.join("demos/Profile");
-        let later = recorded_at + chrono::Duration::seconds(1);
-        let moved = save_recorded_demo(&work_dir, later, Some(&target_dir))
-            .unwrap()
-            .unwrap();
-        assert_eq!(moved, target_dir.join("2026_12_18_14_03_23.lmp"));
-        assert!(!recorded.exists());
+        let first = save_demo_file(&work_dir.join("demo.lmp"), &target_dir, &stem).unwrap();
+        let taken = save_demo_file(&work_dir.join("demo-00001.lmp"), &target_dir, &stem).unwrap();
+        assert_eq!(first, target_dir.join("2026_12_18_14_03_22.lmp"));
+        assert_eq!(taken, target_dir.join("2026_12_18_14_03_22_2.lmp"));
+        assert!(!work_dir.join("demo.lmp").exists());
 
-        let demo = Demo {
-            path: moved.display().to_string(),
-            recorded_at: later,
+        let demo = |path: &Path| Demo {
+            path: path.display().to_string(),
+            recorded_at,
         };
-        assert!(demo.has_default_name());
-        write_levelstat(&moved, &["MAP01 -  0:32.11 ( 0:32)".into()]).unwrap();
+        assert!(demo(&first).has_default_name());
+        assert!(demo(&taken).has_default_name());
+        assert!(!demo(&target_dir.join("2026_12_18_14_03_22_x.lmp")).has_default_name());
+
+        write_levelstat(&first, &["MAP01 -  0:32.11 ( 0:32)".into()]).unwrap();
         assert_eq!(
-            fs::read_to_string(target_dir.join("2026_12_18_14_03_23.txt")).unwrap(),
+            fs::read_to_string(target_dir.join("2026_12_18_14_03_22.txt")).unwrap(),
             "MAP01 -  0:32.11 ( 0:32)\n"
         );
-        let renamed = rename_demo(&demo.path, " MAP01 UV-Max ").unwrap();
+        let renamed = rename_demo(&first.display().to_string(), " MAP01 UV-Max ").unwrap();
         assert_eq!(
             Path::new(&renamed),
             target_dir.join("MAP01 UV-Max.lmp").as_path()
         );
-        let demo = Demo {
-            path: renamed,
-            recorded_at: later,
-        };
-        assert_eq!(demo.stem(), "MAP01 UV-Max");
-        assert!(!demo.has_default_name());
         assert!(target_dir.join("MAP01 UV-Max.txt").exists());
-        assert!(rename_demo(&demo.path, "a/b").is_err());
-        assert!(rename_demo(&demo.path, "  ").is_err());
-        delete_demo_files(Path::new(&demo.path)).unwrap();
-        delete_demo_files(Path::new(&demo.path)).unwrap();
+        assert_eq!(demo(Path::new(&renamed)).stem(), "MAP01 UV-Max");
+        assert!(!demo(Path::new(&renamed)).has_default_name());
+        assert!(rename_demo(&renamed, "a/b").is_err());
+        assert!(rename_demo(&renamed, "  ").is_err());
+        delete_demo_files(Path::new(&renamed)).unwrap();
+        delete_demo_files(Path::new(&renamed)).unwrap();
         assert!(!target_dir.join("MAP01 UV-Max.lmp").exists());
         assert!(!target_dir.join("MAP01 UV-Max.txt").exists());
         fs::remove_dir_all(dir).ok();

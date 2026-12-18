@@ -17,18 +17,20 @@ mod demos;
 mod helpers;
 mod levelstat;
 mod logging;
+mod map_names;
 mod profile;
 mod screens;
 mod screenshots;
 mod sourceport;
 mod theme;
+mod warp;
 use components::{confirmation::Confirmation, file_explorer::*, text_input::TextInput};
 use helpers::*;
 use logging::*;
 use profile::{Profile, ProfileSorting};
 use screens::{
     Screen, demo_manager::*, file_browser::*, file_manager::*, iwad_picker::*, main_screen::*,
-    proton_picker::*, sourceport_picker::*,
+    proton_picker::*, sourceport_picker::*, warp_screen::*,
 };
 use sourceport::{FlatpakApp, Sourceport};
 use theme::*;
@@ -66,6 +68,14 @@ struct State {
     active_demo_idx: usize,
     #[serde(skip)]
     demo_rename_input: Option<TextInput>,
+    /// Read as the warp screen opens
+    #[serde(skip)]
+    warp_maps: Vec<String>,
+    #[serde(skip)]
+    warp_maps_source: Option<String>,
+    /// Map lump name to level name, read as the warp screen opens
+    #[serde(skip)]
+    warp_map_names: std::collections::HashMap<String, String>,
     #[serde(skip)]
     should_exit: bool,
     #[serde(skip)]
@@ -216,6 +226,7 @@ fn render(state: &State, frame: &mut Frame) {
             _ => render_file_browser_screen(state, frame),
         },
         Screen::ProtonPicker => render_proton_picker_screen(state, frame),
+        Screen::Warp => render_warp_screen(state, frame),
         Screen::SourceportFileBrowser
         | Screen::IwadFileBrowser
         | Screen::ScreenshotFolderBrowser
@@ -232,6 +243,7 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
         Screen::FileManager => handle_file_manager_event(&event, &mut state),
         Screen::DemoManager => handle_demo_manager_event(&event, &mut state, terminal),
         Screen::ProtonPicker => handle_proton_picker_event(&event, &mut state),
+        Screen::Warp => handle_warp_screen_event(event, state, terminal),
         Screen::SourceportFileBrowser
         | Screen::IwadFileBrowser
         | Screen::ScreenshotFolderBrowser

@@ -1,6 +1,5 @@
 use chrono::prelude::*;
 use crustywad::Wad;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -13,6 +12,7 @@ use crate::{
     demos::{Demo, RECORD_NAME},
     levelstat::LevelstatSession,
     sourceport::Sourceport,
+    warp::{WarpOptions, is_map_lump, read_wad_maps, wad_maps, warp_args},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -35,12 +35,20 @@ impl ToString for WrapperMode {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct WarpTo<'a> {
+    /// One of the names `Profile::warp_maps` gives
+    pub map: &'a str,
+    pub skill: u8,
+}
+
 /// What a run of the profile does besides playing it.
 #[derive(Clone, Copy)]
 pub enum Launch<'a> {
-    /// Recording a demo too if `record` and the port supports it
+    /// Recording a demo too if `record` and the port supports it, starting on `warp` if given
     Play {
         record: bool,
+        warp: Option<WarpTo<'a>>,
     },
     Playback {
         demo: &'a str,
@@ -68,6 +76,7 @@ pub struct Profile {
     pub extra_args: Option<String>,
     /// Record a demo each time the profile is played
     pub recording: bool,
+    pub warp: WarpOptions,
     /// Oldest first
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub levelstats: Vec<LevelstatSession>,
@@ -160,7 +169,10 @@ impl Profile {
         let extra_args = self.extra_args_list();
         let has_extra_arg = |arg: &str| extra_args.iter().any(|a| a == arg);
         match launch {
-            Launch::Play { record } => {
+            Launch::Play { record, warp } => {
+                if let Some(WarpTo { map, skill }) = warp {
+                    argv.extend(warp_args(map, skill));
+                }
                 if sourceport.supports_levelstat() && !has_extra_arg("-levelstat") {
                     argv.push("-levelstat".into());
                 }
@@ -208,10 +220,22 @@ impl Profile {
         Some((idx, &self.levelstats[idx]))
     }
 
-    /// Personal demo recorded in the session at `offset`, as a `personal_demos` index.
-    pub fn levelstat_demo_idx(&self, offset: usize) -> Option<usize> {
-        let (_, session) = self.levelstat_session(offset)?;
-        (self.personal_demos.iter()).rposition(|d| d.recorded_at == session.started_at)
+    /// Whether `demo` was recorded in the levelstat session at `offset`.
+    pub fn is_levelstat_demo(&self, offset: usize, demo: &Demo) -> bool {
+        self.levelstat_session(offset)
+            .is_some_and(|(_, session)| session.started_at == demo.recorded_at)
+    }
+
+    /// Maps to warp to and the file they were read from: the primary WAD, else the IWAD.
+    /// A pk3's maps aren't read.
+    pub fn warp_maps(&self) -> (Option<&str>, Vec<String>) {
+        match (&self.primary_file, &self.primary_wad) {
+            (Some(file), Some(wad)) => (Some(file), wad_maps(wad)),
+            _ => match &self.iwad {
+                Some(iwad) => (Some(iwad), read_wad_maps(iwad)),
+                None => (None, Vec::new()),
+            },
+        }
     }
 
     pub fn display_title(&self) -> &str {
@@ -293,13 +317,12 @@ fn iwad_game_name(iwad: &str) -> String {
 }
 
 fn find_primary_game_file(paths: &[String]) -> (Option<String>, Option<Wad>) {
-    let re = Regex::new(r"^(MAP\d\d|E\dM\d)$").unwrap();
     for path in paths {
         let p = Path::new(&path);
         if let (Some(ext), Some(name)) = (p.extension(), p.file_stem()) {
             if ext == "wad" {
                 if let Ok(wad) = Wad::from_path_mapped(p)
-                    && wad.lumps().iter().any(|l| re.is_match(l.name()))
+                    && wad.lumps().iter().any(|l| is_map_lump(l.name()))
                 {
                     return (Some(path.clone()), Some(wad));
                 }

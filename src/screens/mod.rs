@@ -6,6 +6,7 @@ mod main_layout;
 pub mod main_screen;
 pub mod proton_picker;
 pub mod sourceport_picker;
+pub mod warp_screen;
 
 use serde::{Deserialize, Serialize};
 
@@ -22,5 +23,6 @@ pub enum Screen {
     ScreenshotFolderBrowser,
     DemoManager,
     DemoFolderBrowser,
+    Warp,
     ProtonPicker,
 }

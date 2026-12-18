@@ -26,7 +26,7 @@ use crate::{
     helpers::{ellipsize_path, wrap_index_offset},
     profile::Profile,
     screens::Screen,
-    screens::main_screen::run_active_profile,
+    screens::main_screen::{Run, run_active_profile},
 };
 
 const DATE_FORMAT: &str = "%d %b %Y, %H:%M";
@@ -72,16 +72,17 @@ fn demos_count(profile: &Profile) -> usize {
     profile.personal_demos.len() + profile.external_demos.len()
 }
 
-/// Opens with the demo of the selected levelstat session selected, if there is one.
+/// Opens with a demo of the selected levelstat session selected, if there is one.
 pub fn open_demo_manager(state: &mut State) {
     let Some(profile) = state.profiles.get(state.active_profile_idx) else {
         return;
     };
-    state.active_demo_idx = profile
-        .supports_levelstat()
-        .then(|| profile.levelstat_demo_idx(state.levelstat_offset))
-        .flatten()
-        .map_or(0, |i| profile.personal_demos.len() - 1 - i);
+    // Personal demos are listed newest first, so this is the session's last attempt
+    state.active_demo_idx = (profile.personal_demos.iter().rev())
+        .position(|d| {
+            profile.supports_levelstat() && profile.is_levelstat_demo(state.levelstat_offset, d)
+        })
+        .unwrap_or(0);
     state.active_demo_manager_screen = DemoManagerScreen::Main;
     state.active_screen = Screen::DemoManager;
 }
@@ -248,7 +249,7 @@ fn handle_list_key(k: &KeyEvent, state: &mut State, terminal: &mut DefaultTermin
         KeyCode::Enter => {
             if let Some(row) = selected {
                 let path = row.path(profile).to_string();
-                run_active_profile(state, terminal, Some(&path));
+                run_active_profile(state, terminal, Run::Playback(&path));
             }
         }
         KeyCode::Char('a') if !k.modifiers.contains(KeyModifiers::ALT) => {
@@ -288,10 +289,16 @@ fn delete_demo(profile: &mut Profile, row: DemoRow) {
             info!("Deleted demo {:?}", demo.path);
             let recorded_at = demo.recorded_at;
             profile.personal_demos.remove(i);
-            // An empty entry only marks the run, so it goes with its demo
-            profile
-                .levelstats
-                .retain(|s| s.started_at != recorded_at || !s.lines.is_empty());
+            // An empty entry only marks the run, so it goes with the run's last demo
+            if !profile
+                .personal_demos
+                .iter()
+                .any(|d| d.recorded_at == recorded_at)
+            {
+                profile
+                    .levelstats
+                    .retain(|s| s.started_at != recorded_at || !s.lines.is_empty());
+            }
         }
         DemoRow::External(i) => {
             profile.external_demos.remove(i);

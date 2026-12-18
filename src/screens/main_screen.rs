@@ -26,16 +26,17 @@ use crate::{
     components::file_explorer::cd_to_path_or_home,
     components::hints::{border_hints, render_hints, split_off_hints},
     components::text_input::{TextInput, TextInputAction},
-    demos::{Demo, leftover_demo_time, save_recorded_demo, write_levelstat},
+    demos::{Demo, demo_name, recorded_demos, save_demo_file, write_levelstat},
     helpers::{cycle, ellipsize_path, init_terminal, restore_terminal, wrap_index_offset},
     levelstat::{LevelstatSession, clear_levelstat, read_levelstat},
-    profile::{Launch, Profile, ProfileSorting, WrapperMode},
+    profile::{Launch, Profile, ProfileSorting, WarpTo, WrapperMode},
     screens::Screen,
     screens::demo_manager::open_demo_manager,
     screens::iwad_picker::open_iwad_picker,
     screens::main_layout::{MainLayout, SECTION_CHROME},
     screens::proton_picker::find_installed_proton_runners,
     screens::sourceport_picker::open_sourceport_picker,
+    screens::warp_screen::open_warp_screen,
     screenshots::*,
     sourceport::Sourceport,
     theme::ThemeType,
@@ -68,6 +69,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             hints.push(&[("A", "Add")]);
         } else {
             hints.push(&[("Enter", "Run"), ("Space", "Rename")]);
+            hints.push(&[("W", "Warp")]);
             hints.push(&[("A", "Add"), ("X", "Delete")]);
         }
         hints.push(&[("/", "About"), ("Esc, Q", "Quit")]);
@@ -85,6 +87,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .and_then(|p| {
             let launch = Launch::Play {
                 record: p.recording,
+                warp: None,
             };
             p.build_cmd(&state.profiles_dir, false, launch)
         })
@@ -509,7 +512,7 @@ fn render_levelstat<'a>(
     frame.render_widget(List::new(lines), inner_area);
 }
 
-/// Latest personal demos, with the one recorded in the selected levelstat session highlighted.
+/// Latest personal demos, with those recorded in the selected levelstat session highlighted.
 fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&Profile>) {
     let recording_title = |label: &'static str| {
         let (value, style) = if profile.is_some_and(|p| p.recording) {
@@ -555,22 +558,25 @@ fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&P
         );
         return;
     }
-    let highlighted = profile
-        .filter(|p| p.supports_levelstat())
-        .and_then(|p| p.levelstat_demo_idx(state.levelstat_offset))
-        .map(|idx| demos.len() - 1 - idx);
-    let list = List::new(demos.iter().rev().enumerate().map(|(i, d)| {
+    let is_highlighted = |demo: &Demo| {
+        profile.is_some_and(|p| {
+            p.supports_levelstat() && p.is_levelstat_demo(state.levelstat_offset, demo)
+        })
+    };
+    // The oldest highlighted one, so that the newer ones above it show too
+    let scroll_to = (demos.iter().rev()).rposition(|d| is_highlighted(d));
+    let list = List::new(demos.iter().rev().map(|d| {
         let style = if !fs::exists(&d.path).unwrap_or(false) {
             state.theme.file_error
-        } else if highlighted == Some(i) {
+        } else if is_highlighted(d) {
             state.theme.file_secondary
         } else {
             state.theme.file_primary
         };
         d.stem().set_style(style)
     }));
-    // Only scrolls to keep the highlighted demo in view, as the list sets no highlight style
-    let mut list_state = ListState::default().with_selected(highlighted);
+    // Only scrolls to keep the highlighted demos in view, as the list sets no highlight style
+    let mut list_state = ListState::default().with_selected(scroll_to);
     frame.render_stateful_widget(list, inner_area, &mut list_state);
 }
 
@@ -617,7 +623,7 @@ pub fn handle_main_screen_event(
                         handle_profile_nav(state, offset);
                     }
                     (Confirmation::EmptyRun, KeyCode::Enter) => {
-                        run_active_profile(state, terminal, None);
+                        run_active_profile(state, terminal, Run::Play);
                     }
                     _ => {}
                 }
@@ -645,7 +651,10 @@ pub fn handle_main_screen_event(
                         }
                     }
                     KeyCode::Enter => {
-                        let launch = Launch::Play { record: false };
+                        let launch = Launch::Play {
+                            record: false,
+                            warp: None,
+                        };
                         if let Some(profile) = active_profile
                             && profile
                                 .build_cmd(&state.profiles_dir, true, launch)
@@ -655,7 +664,7 @@ pub fn handle_main_screen_event(
                             if profile.files.is_empty() && profile.last_played.is_none() {
                                 state.pending_confirmation = Some(Confirmation::EmptyRun);
                             } else {
-                                run_active_profile(state, terminal, None);
+                                run_active_profile(state, terminal, Run::Play);
                             }
                         }
                     }
@@ -664,6 +673,7 @@ pub fn handle_main_screen_event(
                         state.active_profile_idx = state.profiles.len() - 1;
                         state.levelstat_offset = 0;
                     }
+                    KeyCode::Char('w') if profiles_count > 0 => open_warp_screen(state),
                     KeyCode::Char('x') if profiles_count > 0 => {
                         state.pending_confirmation = Some(Confirmation::Delete);
                     }
@@ -736,6 +746,7 @@ pub fn handle_main_screen_event(
                             if let Some(cmd) = active_profile.as_deref().and_then(|p| {
                                 let launch = Launch::Play {
                                     record: p.recording,
+                                    warp: None,
                                 };
                                 p.build_cmd(&state.profiles_dir, true, launch)
                             }) {
@@ -798,22 +809,32 @@ pub fn handle_main_screen_event(
 /// unless they recorded a demo or completed a level.
 const MIN_COUNTED_SESSION: Duration = Duration::from_secs(60);
 
-/// Plays the profile, recording a demo if recording is on, or plays `playback_demo` back.
-/// Playback leaves stats, levelstat and demos untouched.
-pub fn run_active_profile(
-    state: &mut State,
-    terminal: &mut DefaultTerminal,
-    playback_demo: Option<&str>,
-) {
+pub enum Run<'a> {
+    Play,
+    Warp(WarpTo<'a>),
+    /// Leaves stats, levelstat and demos untouched
+    Playback(&'a str),
+}
+
+/// Plays the profile, recording a demo if recording is on, or plays a demo back.
+pub fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal, run: Run) {
+    let playback_demo = match run {
+        Run::Playback(demo) => Some(demo),
+        Run::Play | Run::Warp(_) => None,
+    };
     let Some(profile) = state.profiles.get_mut(state.active_profile_idx) else {
         return;
     };
     let started_at = Instant::now();
     let started_at_local = Local::now();
     let record = playback_demo.is_none() && profile.recording && profile.supports_demos();
-    let launch = match playback_demo {
-        Some(demo) => Launch::Playback { demo },
-        None => Launch::Play { record },
+    let launch = match run {
+        Run::Playback(demo) => Launch::Playback { demo },
+        Run::Play => Launch::Play { record, warp: None },
+        Run::Warp(warp) => Launch::Play {
+            record,
+            warp: Some(warp),
+        },
     };
     let Some(mut cmd) = profile.build_cmd(&state.profiles_dir, true, launch) else {
         return;
@@ -840,12 +861,21 @@ pub fn run_active_profile(
     if let Err(e) = clear_levelstat(&work_dir) {
         warn!("Failed to remove previous levelstat in {work_dir:?}: {e}");
     }
-    // Some ports, rather than overwrite it, would record under another name
-    if profile.supports_demos()
-        && let Some(modified) = leftover_demo_time(&work_dir)
-    {
-        info!("Found a demo left in {work_dir:?}, saving it");
-        save_demo(profile, &work_dir, modified, &state.demo_folder);
+    // Left e.g. by a copied commandline; out of the way, they can't be mistaken for this
+    // session's, and ports that won't overwrite a demo don't record under another name
+    if profile.supports_demos() {
+        for (path, modified) in recorded_demos(&work_dir) {
+            info!("Found demo {path:?} left from an earlier session, saving it");
+            let stem = demo_name(modified);
+            save_demo(
+                profile,
+                &path,
+                &stem,
+                modified,
+                &work_dir,
+                &state.demo_folder,
+            );
+        }
     }
     restore_terminal();
     let status = cmd.spawn().unwrap().wait().unwrap();
@@ -894,8 +924,27 @@ pub fn run_active_profile(
             );
         }
     }
-    if record && !save_demo(profile, &work_dir, started_at_local, &state.demo_folder) {
-        warn!("No demo recorded in {work_dir:?}");
+    if record {
+        // More than one if the level was reloaded, in ports that start a new demo then
+        let recorded = recorded_demos(&work_dir);
+        if recorded.is_empty() {
+            warn!("No demo recorded in {work_dir:?}");
+        }
+        let session_stem = demo_name(started_at_local);
+        for (attempt, (path, _)) in recorded.iter().enumerate() {
+            let stem = match recorded.len() {
+                1 => session_stem.clone(),
+                _ => format!("{session_stem}_{}", attempt + 1),
+            };
+            save_demo(
+                profile,
+                path,
+                &stem,
+                started_at_local,
+                &work_dir,
+                &state.demo_folder,
+            );
+        }
     }
     if !state.screenshot_folder.is_empty() {
         let target_folder = Path::new(&state.screenshot_folder).join(profile.display_title());
@@ -920,38 +969,38 @@ pub fn run_active_profile(
     *terminal = init_terminal();
 }
 
-/// Saves the demo recorded in `work_dir` as a personal demo of `profile`, named after
-/// `recorded_at`, in `demo_folder` if set. False if there was none.
-/// The run's levelstat, if any, is saved beside it.
+/// Saves the demo at `path` as a personal demo of `profile` named `stem`, in `demo_folder`
+/// if set, else in `work_dir`. The levelstat of its session, if any, is saved beside it.
 fn save_demo(
     profile: &mut Profile,
-    work_dir: &Path,
+    path: &Path,
+    stem: &str,
     recorded_at: DateTime<Local>,
+    work_dir: &Path,
     demo_folder: &str,
-) -> bool {
-    let target_dir =
-        (!demo_folder.is_empty()).then(|| Path::new(demo_folder).join(profile.display_title()));
-    match save_recorded_demo(work_dir, recorded_at, target_dir.as_deref()) {
-        Ok(Some(path)) => {
-            info!("Saved demo {path:?}");
-            let levelstat = (profile.levelstats.iter()).rfind(|s| s.started_at == recorded_at);
-            if let Some(session) = levelstat.filter(|s| !s.lines.is_empty())
-                && let Err(e) = write_levelstat(&path, &session.lines)
-            {
-                error!("Failed to save levelstat beside demo {path:?}: {e}");
-            }
-            profile.personal_demos.push(Demo {
-                path: path.display().to_string(),
-                recorded_at,
-            });
-            true
-        }
-        Ok(None) => false,
+) {
+    let target_dir = match demo_folder {
+        "" => work_dir.to_path_buf(),
+        folder => Path::new(folder).join(profile.display_title()),
+    };
+    let saved = match save_demo_file(path, &target_dir, stem) {
+        Ok(saved) => saved,
         Err(e) => {
-            error!("Failed to save demo recorded in {work_dir:?}: {e}");
-            true
+            error!("Failed to save demo {path:?} to {target_dir:?}: {e}");
+            return;
         }
+    };
+    info!("Saved demo {saved:?}");
+    let levelstat = (profile.levelstats.iter()).rfind(|s| s.started_at == recorded_at);
+    if let Some(session) = levelstat.filter(|s| !s.lines.is_empty())
+        && let Err(e) = write_levelstat(&saved, &session.lines)
+    {
+        error!("Failed to save levelstat beside demo {saved:?}: {e}");
     }
+    profile.personal_demos.push(Demo {
+        path: saved.display().to_string(),
+        recorded_at,
+    });
 }
 
 fn handle_profile_nav(state: &mut State, offset: i32) {
