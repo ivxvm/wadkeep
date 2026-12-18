@@ -77,7 +77,7 @@ pub struct Profile {
     /// Record a demo each time the profile is played
     pub recording: bool,
     pub warp: WarpOptions,
-    /// Oldest first
+    /// Latest first
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub levelstats: Vec<LevelstatSession>,
     /// Recorded by idtome, oldest first
@@ -216,8 +216,19 @@ impl Profile {
     /// The session `offset` back from the latest, or the oldest if there are fewer.
     pub fn levelstat_session(&self, offset: usize) -> Option<(usize, &LevelstatSession)> {
         let last = self.levelstats.len().checked_sub(1)?;
-        let idx = last - offset.min(last);
+        let idx = offset.min(last);
         Some((idx, &self.levelstats[idx]))
+    }
+
+    /// An empty entry only marks a run, so one is kept while it is the latest
+    /// or has a personal demo linked to it.
+    pub fn prune_levelstats(&mut self) {
+        let demos = &self.personal_demos;
+        let mut idx = 0;
+        self.levelstats.retain(|s| {
+            idx += 1;
+            idx == 1 || !s.lines.is_empty() || demos.iter().any(|d| d.recorded_at == s.started_at)
+        });
     }
 
     /// Whether `demo` was recorded in the levelstat session at `offset`.

@@ -287,18 +287,8 @@ fn delete_demo(profile: &mut Profile, row: DemoRow) {
                 return;
             }
             info!("Deleted demo {:?}", demo.path);
-            let recorded_at = demo.recorded_at;
             profile.personal_demos.remove(i);
-            // An empty entry only marks the run, so it goes with the run's last demo
-            if !profile
-                .personal_demos
-                .iter()
-                .any(|d| d.recorded_at == recorded_at)
-            {
-                profile
-                    .levelstats
-                    .retain(|s| s.started_at != recorded_at || !s.lines.is_empty());
-            }
+            profile.prune_levelstats();
         }
         DemoRow::External(i) => {
             profile.external_demos.remove(i);

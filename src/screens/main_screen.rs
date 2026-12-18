@@ -495,7 +495,6 @@ fn render_levelstat<'a>(
     frame.render_widget(block, area);
     let session_lines = selected.map_or(&[][..], |(_, session)| &session.lines);
     if session_lines.is_empty() {
-        // Recorded runs are saved without levels too
         let text = match selected {
             Some(_) => "No levels completed during the run",
             None => "No levels completed yet",
@@ -783,10 +782,9 @@ pub fn handle_main_screen_event(
                     {
                         state.show_levelstat = !state.show_levelstat;
                     }
-                    // Offsets count back from the latest session, so Prev is +1
                     KeyCode::Char(c @ ('[' | ']')) if profiles_count > 0 => {
                         let sessions_count = active_profile.map_or(0, |p| p.levelstats.len());
-                        let step = if c == '[' { 1 } else { -1 };
+                        let step = if c == '[' { -1 } else { 1 };
                         let offset = state.levelstat_offset.min(sessions_count.saturating_sub(1));
                         state.levelstat_offset = wrap_index_offset(offset, step, sessions_count);
                     }
@@ -901,16 +899,14 @@ pub fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal, run
             None
         });
         let completed_levels = levelstat.is_some();
-        // A recorded run gets an entry even without levels, linking to its demo
-        let levelstat = levelstat.or_else(|| {
-            (record && profile.supports_levelstat()).then(|| LevelstatSession {
+        if profile.supports_levelstat() {
+            let session = levelstat.unwrap_or_else(|| LevelstatSession {
                 started_at: started_at_local,
                 lines: Vec::new(),
-            })
-        });
-        if let Some(session) = levelstat {
+            });
             info!("Saved levelstat of {} levels", session.lines.len());
-            profile.levelstats.push(session);
+            profile.levelstats.insert(0, session);
+            profile.prune_levelstats();
             state.levelstat_offset = 0;
         }
         if record || completed_levels || session_playtime >= MIN_COUNTED_SESSION {
@@ -991,7 +987,7 @@ fn save_demo(
         }
     };
     info!("Saved demo {saved:?}");
-    let levelstat = (profile.levelstats.iter()).rfind(|s| s.started_at == recorded_at);
+    let levelstat = (profile.levelstats.iter()).find(|s| s.started_at == recorded_at);
     if let Some(session) = levelstat.filter(|s| !s.lines.is_empty())
         && let Err(e) = write_levelstat(&saved, &session.lines)
     {
