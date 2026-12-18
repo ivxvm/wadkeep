@@ -8,8 +8,8 @@ use std::{
 
 use crate::sourceport::Sourceport;
 
-/// Milliseconds tell apart screenshots taken within a second
-const SCREENSHOT_DATE_FORMAT: &str = "%Y_%m_%d__%H_%M_%S__%3f";
+/// No `:` in the time: Win32 rejects it in file names.
+const SCREENSHOT_DATE_FORMAT: &str = "%-d %b %Y, %H-%M-%S";
 
 static IMAGE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(png|jpe?g)$").unwrap());
 
@@ -79,37 +79,113 @@ pub fn get_screenshots_folder(sourceport: &Sourceport, work_dir: &Path) -> Optio
 }
 
 /// Moves screenshots taken since `from_date`, renamed after their time, skipping taken names.
+/// Screenshots taken within the same second are numbered in the order they were taken.
 pub fn move_screenshots(
     source_folder: impl AsRef<Path>,
     target_folder: impl AsRef<Path>,
     from_date: DateTime<Local>,
 ) -> std::io::Result<()> {
-    let mut target_folder_initialized = false;
-    for screenshot in fs::read_dir(source_folder)? {
-        if let Ok(screenshot) = screenshot {
-            let path = screenshot.path();
-            if IMAGE_REGEX.is_match(path.to_str().unwrap_or_default()) {
-                let modified = DateTime::<Local>::from(fs::metadata(&path)?.modified()?);
-                if modified >= from_date {
-                    let target_path = target_folder
-                        .as_ref()
-                        .join(modified.format(SCREENSHOT_DATE_FORMAT).to_string())
-                        .with_extension(path.extension().unwrap_or_default());
-                    if !fs::exists(&target_path).unwrap_or(false) {
-                        if !target_folder_initialized {
-                            fs::create_dir_all(&target_folder)?;
-                            target_folder_initialized = true;
-                        }
-                        fs::copy(&path, &target_path)?;
-                        fs::File::options()
-                            .write(true)
-                            .open(&target_path)?
-                            .set_modified(modified.into())?;
-                        fs::remove_file(&path)?;
-                    }
-                }
+    let mut screenshots: Vec<(DateTime<Local>, PathBuf)> = Vec::new();
+    for entry in fs::read_dir(source_folder)?.flatten() {
+        let path = entry.path();
+        if IMAGE_REGEX.is_match(path.to_str().unwrap_or_default()) {
+            let modified = DateTime::<Local>::from(fs::metadata(&path)?.modified()?);
+            if modified >= from_date {
+                screenshots.push((modified, path));
             }
         }
     }
+    screenshots.sort();
+    let names: Vec<String> = screenshots
+        .iter()
+        .map(|(modified, _)| modified.format(SCREENSHOT_DATE_FORMAT).to_string())
+        .collect();
+    let mut target_folder_initialized = false;
+    let mut same_second_idx = 0;
+    for (i, (modified, path)) in screenshots.iter().enumerate() {
+        let name = &names[i];
+        same_second_idx = match i > 0 && names[i - 1] == *name {
+            true => same_second_idx + 1,
+            false => 1,
+        };
+        let has_same_second = same_second_idx > 1 || names.get(i + 1) == Some(name);
+        let stem = match has_same_second {
+            true => format!("{name}, {same_second_idx}"),
+            false => name.clone(),
+        };
+        let mut file_name = PathBuf::from(stem);
+        if let Some(ext) = path.extension() {
+            file_name.set_extension(ext);
+        }
+        let target_path = target_folder.as_ref().join(file_name);
+        if fs::exists(&target_path).unwrap_or(false) {
+            continue;
+        }
+        if !target_folder_initialized {
+            fs::create_dir_all(&target_folder)?;
+            target_folder_initialized = true;
+        }
+        fs::copy(path, &target_path)?;
+        fs::File::options()
+            .write(true)
+            .open(&target_path)?
+            .set_modified((*modified).into())?;
+        fs::remove_file(path)?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn numbers_screenshots_within_a_second() {
+        let dir = std::env::temp_dir().join(format!("idtome-screenshots-{}", std::process::id()));
+        let source = dir.join("source");
+        let target = dir.join("target");
+        fs::create_dir_all(&source).unwrap();
+        let base = Local.with_ymd_and_hms(2026, 12, 18, 14, 11, 26).unwrap();
+        let shots = [
+            ("doom00.png", 0),
+            ("doom01.png", 1100),
+            ("doom02.png", 1500),
+            ("doom03.png", 1300),
+            ("notes.txt", 1200),
+        ];
+        for (name, ms) in shots {
+            let path = source.join(name);
+            fs::write(&path, b"img").unwrap();
+            let modified = base + Duration::from_millis(ms);
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(modified.into())
+                .unwrap();
+        }
+        move_screenshots(&source, &target, base).unwrap();
+        let mut moved: Vec<String> = fs::read_dir(&target)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        moved.sort();
+        assert_eq!(
+            moved,
+            [
+                "18 Dec 2026, 14-11-26.png",
+                "18 Dec 2026, 14-11-27, 1.png",
+                "18 Dec 2026, 14-11-27, 2.png",
+                "18 Dec 2026, 14-11-27, 3.png",
+            ]
+        );
+        let modified = |name: &str| fs::metadata(target.join(name)).unwrap().modified().unwrap();
+        assert_eq!(
+            modified("18 Dec 2026, 14-11-27, 2.png"),
+            std::time::SystemTime::from(base + Duration::from_millis(1300))
+        );
+        assert!(source.join("notes.txt").exists());
+        fs::remove_dir_all(dir).ok();
+    }
 }

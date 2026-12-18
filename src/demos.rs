@@ -11,7 +11,8 @@ use std::{
 const DEMO_EXTENSION: &str = "lmp";
 /// Fixed so that copied commandlines work as-is; the file is renamed after the session.
 pub const RECORD_NAME: &str = "demo";
-const DEMO_DATE_FORMAT: &str = "%Y_%m_%d_%H_%M_%S";
+/// No `:` in the time: Win32 rejects it in file names, so ports under Proton couldn't open the demo.
+const DEMO_DATE_FORMAT: &str = "%-d %b %Y, %H-%M-%S";
 
 /// `demo.lmp`, or `demo-00000.lmp` and on from Woof-family ports, which start a new demo
 /// whenever the level is reloaded rather than overwrite the last one.
@@ -35,15 +36,24 @@ impl Demo {
             .unwrap_or(&self.path)
     }
 
-    /// Named after `recorded_at`, with or without an attempt number.
+    /// Named after `recorded_at`, with or without an attempt number and a ` (n)` dedup suffix.
     pub fn has_default_name(&self) -> bool {
-        match self.stem().strip_prefix(&demo_name(self.recorded_at)) {
-            Some("") => true,
-            Some(suffix) => suffix
-                .strip_prefix('_')
-                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())),
-            None => false,
-        }
+        let is_number = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+        let Some(rest) = self.stem().strip_prefix(&demo_name(self.recorded_at)) else {
+            return false;
+        };
+        let rest = match rest.strip_prefix(", attempt ") {
+            Some(attempt) => {
+                let (n, rest) = attempt.split_at(attempt.find(' ').unwrap_or(attempt.len()));
+                if !is_number(n) {
+                    return false;
+                }
+                rest
+            }
+            None => rest,
+        };
+        rest.is_empty()
+            || (rest.strip_prefix(" (").and_then(|r| r.strip_suffix(')'))).is_some_and(is_number)
     }
 }
 
@@ -69,12 +79,12 @@ pub fn recorded_demos(work_dir: &Path) -> Vec<(PathBuf, DateTime<Local>)> {
     demos
 }
 
-/// Moves `path` into `dir` as `stem.lmp`, or `stem_2.lmp` and on if that's taken.
+/// Moves `path` into `dir` as `stem.lmp`, or `stem (2).lmp` and on if that's taken.
 pub fn save_demo_file(path: &Path, dir: &Path, stem: &str) -> io::Result<PathBuf> {
     let target = (1..)
         .map(|n| match n {
             1 => dir.join(format!("{stem}.{DEMO_EXTENSION}")),
-            n => dir.join(format!("{stem}_{n}.{DEMO_EXTENSION}")),
+            n => dir.join(format!("{stem} ({n}).{DEMO_EXTENSION}")),
         })
         .find(|t| !t.exists())
         .expect("some attempt number is free");
@@ -173,13 +183,19 @@ mod tests {
         assert!(recorded.contains(&"DEMO-00000.lmp".to_string()));
 
         let recorded_at = Local.with_ymd_and_hms(2026, 12, 18, 14, 3, 22).unwrap();
-        let stem = demo_name(recorded_at);
-        assert_eq!(stem, "2026_12_18_14_03_22");
+        let stem = format!("{}, attempt 1", demo_name(recorded_at));
+        assert_eq!(stem, "18 Dec 2026, 14-03-22, attempt 1");
         let target_dir = dir.join("demos/Profile");
         let first = save_demo_file(&work_dir.join("demo.lmp"), &target_dir, &stem).unwrap();
         let taken = save_demo_file(&work_dir.join("demo-00001.lmp"), &target_dir, &stem).unwrap();
-        assert_eq!(first, target_dir.join("2026_12_18_14_03_22.lmp"));
-        assert_eq!(taken, target_dir.join("2026_12_18_14_03_22_2.lmp"));
+        assert_eq!(
+            first,
+            target_dir.join("18 Dec 2026, 14-03-22, attempt 1.lmp")
+        );
+        assert_eq!(
+            taken,
+            target_dir.join("18 Dec 2026, 14-03-22, attempt 1 (2).lmp")
+        );
         assert!(!work_dir.join("demo.lmp").exists());
 
         let demo = |path: &Path| Demo {
@@ -188,11 +204,20 @@ mod tests {
         };
         assert!(demo(&first).has_default_name());
         assert!(demo(&taken).has_default_name());
-        assert!(!demo(&target_dir.join("2026_12_18_14_03_22_x.lmp")).has_default_name());
+        for default in ["18 Dec 2026, 14-03-22", "18 Dec 2026, 14-03-22 (3)"] {
+            assert!(demo(&target_dir.join(format!("{default}.lmp"))).has_default_name());
+        }
+        for custom in [
+            "18 Dec 2026, 14-03-22, attempt x",
+            "18 Dec 2026, 14-03-22, attempt 1 (x)",
+            "18 Dec 2026, 14-03-22 best",
+        ] {
+            assert!(!demo(&target_dir.join(format!("{custom}.lmp"))).has_default_name());
+        }
 
         write_levelstat(&first, &["MAP01 -  0:32.11 ( 0:32)".into()]).unwrap();
         assert_eq!(
-            fs::read_to_string(target_dir.join("2026_12_18_14_03_22.txt")).unwrap(),
+            fs::read_to_string(target_dir.join("18 Dec 2026, 14-03-22, attempt 1.txt")).unwrap(),
             "MAP01 -  0:32.11 ( 0:32)\n"
         );
         let renamed = rename_demo(&first.display().to_string(), " MAP01 UV-Max ").unwrap();

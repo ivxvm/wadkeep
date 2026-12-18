@@ -928,10 +928,7 @@ pub fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal, run
         }
         let session_stem = demo_name(started_at_local);
         for (attempt, (path, _)) in recorded.iter().enumerate() {
-            let stem = match recorded.len() {
-                1 => session_stem.clone(),
-                _ => format!("{session_stem}_{}", attempt + 1),
-            };
+            let stem = format!("{session_stem}, attempt {}", attempt + 1);
             save_demo(
                 profile,
                 path,
