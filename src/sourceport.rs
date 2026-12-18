@@ -138,7 +138,29 @@ impl Sourceport {
             "crispy-doom",
             "crispy-heretic",
         ];
-        let name = match self {
+        let name = self.port_name();
+        PORTS.iter().any(|port| name.contains(port))
+    }
+
+    /// Ports known to record `-record <name>` to `<name>.lmp` in their cwd and play it back
+    /// with `-playdemo`. GZDoom-family ports are left out: their demos aren't kept compatible.
+    pub fn supports_demos(&self) -> bool {
+        const PORTS: [&str; 7] = [
+            "dsda-doom",
+            "prboom",
+            "woof",
+            "nugget-doom",
+            "crispy",
+            "chocolate",
+            "eternity",
+        ];
+        let name = self.port_name();
+        PORTS.iter().any(|port| name.contains(port))
+    }
+
+    /// Lowercase executable file name, or a flatpak's command or app id, for matching ports by name.
+    fn port_name(&self) -> String {
+        match self {
             Sourceport::Executable(path) => Path::new(path)
                 .file_name()
                 .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned()),
@@ -150,8 +172,7 @@ impl Sourceport {
                 None => flatpak.clone(),
             },
         }
-        .to_lowercase();
-        PORTS.iter().any(|port| name.contains(port))
+        .to_lowercase()
     }
 
     pub fn executable_path(&self) -> Option<&str> {
@@ -405,6 +426,32 @@ mod tests {
             !flatpak("io.github.fabiangreffrath.Doom", Some("crispy-hexen")).supports_levelstat()
         );
         assert!(!flatpak("org.zdoom.UZDoom", None).supports_levelstat());
+    }
+
+    #[test]
+    fn demo_support() {
+        let exe = |p: &str| Sourceport::Executable(p.into());
+        let flatpak = |id: &str, command: Option<&str>| Sourceport::Flatpak {
+            flatpak: id.into(),
+            name: None,
+            command: command.map(String::from),
+        };
+        assert!(exe("/usr/bin/dsda-doom").supports_demos());
+        assert!(exe("/usr/bin/prboom-plus").supports_demos());
+        assert!(exe("/usr/bin/crispy-hexen").supports_demos());
+        assert!(exe("/games/chocolate-doom.exe").supports_demos());
+        assert!(!exe("/usr/bin/uzdoom").supports_demos());
+        assert!(!exe("/opt/gzdoom/gzdoom").supports_demos());
+        assert!(flatpak("io.github.fabiangreffrath.Doom", None).supports_demos());
+        assert!(
+            flatpak(
+                "org.chocolate_doom.ChocolateDoom",
+                Some("chocolate-heretic")
+            )
+            .supports_demos()
+        );
+        assert!(!flatpak("org.zdoom.UZDoom", None).supports_demos());
+        assert!(!flatpak("net.odamex.Odamex", None).supports_demos());
     }
 
     #[test]

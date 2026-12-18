@@ -22,6 +22,7 @@ educe = { version = "0.8.2", default-features = false, features = ["Default"] }
 log = "0.4.35"
 fern = "0.7.1"
 shlex = "2.0.1"
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
 
 # Read the optimization guideline for more details: https://ratatui.rs/recipes/apps/release-your-app/#optimizations
 [profile.release]

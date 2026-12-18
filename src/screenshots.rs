@@ -1,8 +1,6 @@
 use chrono::prelude::*;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
 use std::{
-    fmt::Debug,
     fs,
     path::{Path, PathBuf},
     sync::LazyLock,
@@ -10,35 +8,10 @@ use std::{
 
 use crate::sourceport::Sourceport;
 
+/// Milliseconds tell apart screenshots taken within a second
 const SCREENSHOT_DATE_FORMAT: &str = "%Y_%m_%d__%H_%M_%S__%3f";
 
 static IMAGE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(png|jpe?g)$").unwrap());
-
-#[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum ScreenshotAction {
-    #[default]
-    None,
-    /// Move screenshots from sourceport folder to user-specified one
-    Move,
-    /// Copy screenshots from sourceport folder to user-specified one
-    Copy,
-}
-
-impl ScreenshotAction {
-    pub const ALL: [Self; 3] = [Self::None, Self::Move, Self::Copy];
-}
-
-#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
-pub enum ScreenshotMode {
-    #[default]
-    #[serde(alias = "FolderPerProfile")]
-    PerProfile,
-    SingleFolder,
-}
-
-impl ScreenshotMode {
-    pub const ALL: [Self; 2] = [Self::PerProfile, Self::SingleFolder];
-}
 
 /// GAMENAME of a GZDoom-family port, which names its screenshots folder.
 fn zdoom_game_name(name: &str) -> Option<&'static str> {
@@ -105,11 +78,11 @@ pub fn get_screenshots_folder(sourceport: &Sourceport, work_dir: &Path) -> Optio
     }
 }
 
-pub fn copy_screenshots(
+/// Moves screenshots taken since `from_date`, renamed after their time, skipping taken names.
+pub fn move_screenshots(
     source_folder: impl AsRef<Path>,
     target_folder: impl AsRef<Path>,
     from_date: DateTime<Local>,
-    remove_source: bool,
 ) -> std::io::Result<()> {
     let mut target_folder_initialized = false;
     for screenshot in fs::read_dir(source_folder)? {
@@ -132,9 +105,7 @@ pub fn copy_screenshots(
                             .write(true)
                             .open(&target_path)?
                             .set_modified(modified.into())?;
-                        if remove_source {
-                            fs::remove_file(&path)?;
-                        }
+                        fs::remove_file(&path)?;
                     }
                 }
             }

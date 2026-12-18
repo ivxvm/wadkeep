@@ -1,3 +1,4 @@
+pub mod demo_manager;
 pub mod file_browser;
 pub mod file_manager;
 pub mod iwad_picker;
@@ -19,5 +20,7 @@ pub enum Screen {
     IwadFileBrowser,
     FileManager,
     ScreenshotFolderBrowser,
+    DemoManager,
+    DemoFolderBrowser,
     ProtonPicker,
 }

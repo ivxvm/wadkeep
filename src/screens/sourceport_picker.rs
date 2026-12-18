@@ -180,7 +180,7 @@ pub fn render_flatpak_picker_screen(state: &State, frame: &mut Frame) {
             "Flatpak",
             vec![(
                 UNSELECTABLE,
-                Line::from("No flatpak apps found".set_style(theme.wrapper_off)),
+                Line::from("No flatpak apps found".set_style(theme.placeholder)),
             )],
         )]
     } else {

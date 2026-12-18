@@ -16,7 +16,7 @@ pub fn render_confirmation(
     confirmation: Confirmation,
 ) {
     let (prefix, key, suffix) = match confirmation {
-        Confirmation::Delete => (" Press ", "D", " again to confirm "),
+        Confirmation::Delete => (" Press ", "X", " again to confirm "),
         Confirmation::EmptyRun => (
             " Profile is empty, press ",
             "Enter",

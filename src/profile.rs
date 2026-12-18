@@ -7,8 +7,13 @@ use std::{
     process::Command,
     time::Duration,
 };
+use uuid::Uuid;
 
-use crate::{levelstat::LevelstatSession, sourceport::Sourceport};
+use crate::{
+    demos::{Demo, RECORD_NAME},
+    levelstat::LevelstatSession,
+    sourceport::Sourceport,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum WrapperMode {
@@ -30,9 +35,23 @@ impl ToString for WrapperMode {
     }
 }
 
+/// What a run of the profile does besides playing it.
+#[derive(Clone, Copy)]
+pub enum Launch<'a> {
+    /// Recording a demo too if `record` and the port supports it
+    Play {
+        record: bool,
+    },
+    Playback {
+        demo: &'a str,
+    },
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    /// Names the profile's work dir
+    pub id: Uuid,
     pub title: Option<String>,
     /// Persisted so the list can show titles without scanning every profile's WADs on startup.
     pub computed_title: String,
@@ -47,9 +66,16 @@ pub struct Profile {
     pub primerun_mode: Option<WrapperMode>,
     pub umu_protonpath: Option<String>,
     pub extra_args: Option<String>,
+    /// Record a demo each time the profile is played
+    pub recording: bool,
     /// Oldest first
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub levelstats: Vec<LevelstatSession>,
+    /// Recorded by idtome, oldest first
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub personal_demos: Vec<Demo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub external_demos: Vec<String>,
     #[serde(skip)]
     pub primary_file: Option<String>,
     #[serde(skip)]
@@ -83,12 +109,17 @@ impl Profile {
         self.is_initialized = true;
     }
 
-    /// The port's cwd, named after `created_at`, which identifies the profile.
+    /// The port's cwd.
     pub fn work_dir(&self, profiles_dir: &Path) -> PathBuf {
-        profiles_dir.join(self.created_at.format("%Y-%m-%d_%H-%M-%S_%3f").to_string())
+        profiles_dir.join(self.id.to_string())
     }
 
-    pub fn build_cmd(&self, profiles_dir: &Path, include_extra: bool) -> Option<Command> {
+    pub fn build_cmd(
+        &self,
+        profiles_dir: &Path,
+        include_extra: bool,
+        launch: Launch,
+    ) -> Option<Command> {
         let sourceport = self.sourceport.as_ref()?;
         let iwad = self.iwad.as_ref()?;
         let mut argv: Vec<String> = Vec::new();
@@ -101,7 +132,14 @@ impl Profile {
         if self.umu_protonpath.is_some() {
             argv.push("umu-run".into());
         }
-        let game_files = std::iter::once(iwad).chain(&self.files).map(String::as_str);
+        let playback_demo = match launch {
+            Launch::Playback { demo } => Some(demo),
+            Launch::Play { .. } => None,
+        };
+        // A flatpak gets access to the demo's folder along with the game files'
+        let game_files = (std::iter::once(iwad).chain(&self.files))
+            .map(String::as_str)
+            .chain(playback_demo);
         let work_dir = self.work_dir(profiles_dir);
         argv.extend(sourceport.argv(&work_dir, game_files));
         argv.push("-iwad".into());
@@ -119,16 +157,24 @@ impl Profile {
             argv.push("-deh".into());
             argv.extend(patches.into_iter().map(String::from));
         }
-        if sourceport.supports_levelstat()
-            && !self.extra_args_list().iter().any(|a| a == "-levelstat")
-        {
-            argv.push("-levelstat".into());
+        let extra_args = self.extra_args_list();
+        let has_extra_arg = |arg: &str| extra_args.iter().any(|a| a == arg);
+        match launch {
+            Launch::Play { record } => {
+                if sourceport.supports_levelstat() && !has_extra_arg("-levelstat") {
+                    argv.push("-levelstat".into());
+                }
+                if record && sourceport.supports_demos() && !has_extra_arg("-record") {
+                    argv.extend(["-record".into(), RECORD_NAME.into()]);
+                }
+            }
+            Launch::Playback { demo } => argv.extend(["-playdemo".into(), demo.into()]),
         }
         let mut cmd = Command::new(&argv[0]);
         cmd.current_dir(work_dir);
         cmd.args(&argv[1..]);
         if include_extra {
-            cmd.args(self.extra_args_list());
+            cmd.args(extra_args);
         }
         if let Some(protonpath) = &self.umu_protonpath {
             cmd.env("PROTONPATH", protonpath);
@@ -147,13 +193,25 @@ impl Profile {
         Some(cmd)
     }
 
-    /// Has saved levelstat sessions and a port that still writes them.
-    pub fn has_levelstat(&self) -> bool {
-        !self.levelstats.is_empty()
-            && self
-                .sourceport
-                .as_ref()
-                .is_some_and(Sourceport::supports_levelstat)
+    pub fn supports_levelstat(&self) -> bool {
+        (self.sourceport.as_ref()).is_some_and(Sourceport::supports_levelstat)
+    }
+
+    pub fn supports_demos(&self) -> bool {
+        (self.sourceport.as_ref()).is_some_and(Sourceport::supports_demos)
+    }
+
+    /// The session `offset` back from the latest, or the oldest if there are fewer.
+    pub fn levelstat_session(&self, offset: usize) -> Option<(usize, &LevelstatSession)> {
+        let last = self.levelstats.len().checked_sub(1)?;
+        let idx = last - offset.min(last);
+        Some((idx, &self.levelstats[idx]))
+    }
+
+    /// Personal demo recorded in the session at `offset`, as a `personal_demos` index.
+    pub fn levelstat_demo_idx(&self, offset: usize) -> Option<usize> {
+        let (_, session) = self.levelstat_session(offset)?;
+        (self.personal_demos.iter()).rposition(|d| d.recorded_at == session.started_at)
     }
 
     pub fn display_title(&self) -> &str {

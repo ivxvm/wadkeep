@@ -15,9 +15,10 @@ use ratatui::{
 use std::{
     fs,
     ops::Add,
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, Instant},
 };
+use uuid::Uuid;
 
 use crate::{
     State,
@@ -25,10 +26,12 @@ use crate::{
     components::file_explorer::cd_to_path_or_home,
     components::hints::{border_hints, render_hints, split_off_hints},
     components::text_input::{TextInput, TextInputAction},
+    demos::{Demo, leftover_demo_time, save_recorded_demo, write_levelstat},
     helpers::{cycle, ellipsize_path, init_terminal, restore_terminal, wrap_index_offset},
     levelstat::{LevelstatSession, clear_levelstat, read_levelstat},
-    profile::{Profile, ProfileSorting, WrapperMode},
+    profile::{Launch, Profile, ProfileSorting, WrapperMode},
     screens::Screen,
+    screens::demo_manager::open_demo_manager,
     screens::iwad_picker::open_iwad_picker,
     screens::main_layout::{MainLayout, SECTION_CHROME},
     screens::proton_picker::find_installed_proton_runners,
@@ -65,7 +68,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             hints.push(&[("A", "Add")]);
         } else {
             hints.push(&[("Enter", "Run"), ("Space", "Rename")]);
-            hints.push(&[("A", "Add"), ("D", "Delete")]);
+            hints.push(&[("A", "Add"), ("X", "Delete")]);
         }
         hints.push(&[("/", "About"), ("Esc, Q", "Quit")]);
     }
@@ -79,7 +82,12 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let active_profile_files = active_profile.map(|p| p.files.clone()).unwrap_or_default();
 
     let base_commandline = active_profile
-        .and_then(|p| p.build_cmd(&state.profiles_dir, false))
+        .and_then(|p| {
+            let launch = Launch::Play {
+                record: p.recording,
+            };
+            p.build_cmd(&state.profiles_dir, false, launch)
+        })
         .map(|c| format!("{:?}", c))
         .unwrap_or_default();
     let commandline_prefix = |collapsed: bool| {
@@ -99,10 +107,12 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         )
     });
 
-    let has_levelstat = active_profile.is_some_and(Profile::has_levelstat);
+    let has_levelstat = active_profile.is_some_and(Profile::supports_levelstat);
+    let has_demos = active_profile.is_some_and(Profile::supports_demos);
     let main_layout = MainLayout::build(
         main_area,
         active_profile_files.len(),
+        has_demos,
         has_levelstat,
         |width, collapsed| {
             let inner_width = width.saturating_sub(SECTION_CHROME);
@@ -214,9 +224,9 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                 .and_then(|p| p.primary_file.as_ref())
                 .map_or(false, |pf| pf == &f)
             {
-                state.theme.file_primary
-            } else {
                 state.theme.file_secondary
+            } else {
+                state.theme.file_primary
             }
         } else {
             state.theme.file_error
@@ -274,6 +284,9 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         ]),
         wrappers_block.inner(main_layout.wrappers_area),
     );
+    if let Some(demos_area) = main_layout.demos_area {
+        render_demos(state, frame, demos_area, active_profile);
+    }
 
     // Side by side, or sharing one area and toggled with S
     let (stats_area, levelstat_area) = match main_layout.levelstat_area {
@@ -340,14 +353,8 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             stats_block.inner(stats_area),
         );
     }
-    if let Some(levelstat_area) = levelstat_area {
-        render_levelstat(
-            state,
-            frame,
-            levelstat_area,
-            active_profile.map_or(&[][..], |p| &p.levelstats),
-            stats_section_title,
-        );
+    if let (Some(levelstat_area), Some(profile)) = (levelstat_area, active_profile) {
+        render_levelstat(state, frame, levelstat_area, profile, stats_section_title);
     }
     let commandline_hints: &[(&str, &str)] = if is_editing {
         &[]
@@ -393,20 +400,27 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let full_labels = [
         "Color scheme:      ",
         "Profile ordering:  ",
-        "Screenshot action: ",
-        "Screenshot groups: ",
         "Screenshot folder: ",
+        "Demo folder:       ",
     ];
-    let short_labels = ["Colors: ", "Order:  ", "Shots:  ", "├─ ", "└─ "];
+    let short_labels = ["Colors: ", "Order:  ", "Shots:  ", "Demos:  "];
     // With short labels, the last resort, a folder too long even as `.../name` shows as `...`
-    let option_lines = |[colors, ordering, action, groups, folder]: [&'static str; 5],
+    let folder_line = |key: &'static str, label: &'static str, folder: &str, last_resort: bool| {
+        let width =
+            (options_inner_area.width as usize).saturating_sub(key.len() + label.chars().count());
+        let value = if folder.is_empty() {
+            "Not set".set_style(state.theme.wrapper_off)
+        } else {
+            let mut path = ellipsize_path(folder, width);
+            if last_resort && path.chars().count() > width {
+                path = "...".to_string();
+            }
+            path.set_style(state.theme.option_primary)
+        };
+        Line::from(vec![key.fg(state.theme.hotkey_fg), label.into(), value])
+    };
+    let option_lines = |[colors, ordering, screenshots, demos]: [&'static str; 4],
                         last_resort: bool| {
-        let folder_width = (options_inner_area.width as usize)
-            .saturating_sub("Alt+F: ".len() + folder.chars().count());
-        let mut folder_path = ellipsize_path(&state.screenshot_folder, folder_width);
-        if last_resort && folder_path.chars().count() > folder_width {
-            folder_path = "...".to_string();
-        }
         vec![
             Line::from(vec![
                 "Alt+C: ".fg(state.theme.hotkey_fg),
@@ -424,29 +438,13 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                     },
                 ),
             ]),
-            Line::from(vec![
-                "Alt+A: ".fg(state.theme.hotkey_fg),
-                action.into(),
-                format!("{:?}", state.screenshot_action).set_style(state.theme.option_primary),
-            ]),
-            if state.screenshot_action == ScreenshotAction::None {
-                Line::from(vec![])
-            } else {
-                Line::from(vec![
-                    "Alt+G: ".fg(state.theme.hotkey_fg),
-                    groups.into(),
-                    format!("{:?}", state.screenshot_mode).set_style(state.theme.option_primary),
-                ])
-            },
-            if state.screenshot_action == ScreenshotAction::None {
-                Line::from(vec![])
-            } else {
-                Line::from(vec![
-                    "Alt+F: ".fg(state.theme.hotkey_fg),
-                    folder.into(),
-                    folder_path.set_style(state.theme.option_primary),
-                ])
-            },
+            folder_line(
+                "Alt+S: ",
+                screenshots,
+                &state.screenshot_folder,
+                last_resort,
+            ),
+            folder_line("Alt+D: ", demos, &state.demo_folder, last_resort),
         ]
     };
     let full_lines = option_lines(full_labels, false);
@@ -466,38 +464,114 @@ fn render_levelstat<'a>(
     state: &State,
     frame: &mut Frame,
     area: Rect,
-    sessions: &[LevelstatSession],
+    profile: &Profile,
     section_title: impl Fn(String) -> Line<'a>,
 ) {
-    let Some(last) = sessions.len().checked_sub(1) else {
-        return;
-    };
-    let idx = last - state.levelstat_offset.min(last);
-    let session = &sessions[idx];
-    let started_at = session.started_at.format(STATS_DATE_FORMAT);
-    let title = if sessions.len() > 1 {
-        format!("Levelstat [{}/{}] ({started_at})", idx + 1, sessions.len())
-    } else {
-        format!("Levelstat ({started_at})")
+    let selected = profile.levelstat_session(state.levelstat_offset);
+    let sessions_count = profile.levelstats.len();
+    let title = match selected {
+        Some((idx, session)) => {
+            let started_at = session.started_at.format(STATS_DATE_FORMAT);
+            if sessions_count > 1 {
+                format!("Levelstat [{}/{sessions_count}] ({started_at})", idx + 1)
+            } else {
+                format!("Levelstat ({started_at})")
+            }
+        }
+        None => "Levelstat".to_string(),
     };
     let mut block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(section_title(title));
-    if sessions.len() > 1 {
+    if sessions_count > 1 {
         let hints = [("[", "Prev"), ("]", "Next")];
         block = block.title_bottom(border_hints(&state.theme, &hints, None, area.width));
     }
     let inner_area = block.inner(area);
     frame.render_widget(block, area);
-    let skipped = session
-        .lines
+    let session_lines = selected.map_or(&[][..], |(_, session)| &session.lines);
+    if session_lines.is_empty() {
+        // Recorded runs are saved without levels too
+        let text = match selected {
+            Some(_) => "No levels completed during the run",
+            None => "No levels completed yet",
+        };
+        frame.render_widget(text.set_style(state.theme.placeholder), inner_area);
+        return;
+    }
+    let skipped = session_lines
         .len()
         .saturating_sub(inner_area.height as usize);
-    let lines: Vec<Line> = (session.lines.iter().skip(skipped))
+    let lines: Vec<Line> = (session_lines.iter().skip(skipped))
         .map(|l| l.as_str().set_style(state.theme.stat_primary).into())
         .collect();
     frame.render_widget(List::new(lines), inner_area);
+}
+
+/// Latest personal demos, with the one recorded in the selected levelstat session highlighted.
+fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&Profile>) {
+    let recording_title = |label: &'static str| {
+        let (value, style) = if profile.is_some_and(|p| p.recording) {
+            ("On ", state.theme.wrapper_on)
+        } else {
+            ("Off ", state.theme.wrapper_off)
+        };
+        Line::from(vec![
+            " R: "
+                .set_style(state.theme.block_header)
+                .fg(state.theme.hotkey_fg),
+            label.set_style(state.theme.block_header),
+            value.set_style(state.theme.block_header.patch(style)),
+        ])
+        .right_aligned()
+    };
+    let demos_title = Line::from(vec![
+        " D: "
+            .set_style(state.theme.block_header)
+            .fg(state.theme.hotkey_fg),
+        "Demos ".set_style(state.theme.block_header),
+    ]);
+    let full_recording_title = recording_title("Recording: ");
+    // Corners and a gap between the titles
+    let recording_title =
+        if demos_title.width() + full_recording_title.width() + 3 <= area.width as usize {
+            full_recording_title
+        } else {
+            recording_title("")
+        };
+    let block = Block::bordered()
+        .border_style(state.theme.block_border)
+        .padding(Padding::uniform(1))
+        .title(demos_title)
+        .title(recording_title);
+    let inner_area = block.inner(area);
+    frame.render_widget(block, area);
+    let demos = profile.map_or(&[][..], |p| &p.personal_demos);
+    if demos.is_empty() {
+        frame.render_widget(
+            "No demos recorded".set_style(state.theme.placeholder),
+            inner_area,
+        );
+        return;
+    }
+    let highlighted = profile
+        .filter(|p| p.supports_levelstat())
+        .and_then(|p| p.levelstat_demo_idx(state.levelstat_offset))
+        .map(|idx| demos.len() - 1 - idx);
+    let list = List::new(demos.iter().rev().enumerate().map(|(i, d)| {
+        let style = if !fs::exists(&d.path).unwrap_or(false) {
+            state.theme.file_error
+        } else if highlighted == Some(i) {
+            state.theme.file_secondary
+        } else {
+            state.theme.file_primary
+        };
+        d.stem().set_style(style)
+    }));
+    // Only scrolls to keep the highlighted demo in view, as the list sets no highlight style
+    let mut list_state = ListState::default().with_selected(highlighted);
+    frame.render_stateful_widget(list, inner_area, &mut list_state);
 }
 
 pub fn handle_main_screen_event(
@@ -531,7 +605,7 @@ pub fn handle_main_screen_event(
                 }
             } else if let Some(confirmation) = state.pending_confirmation.take() {
                 match (confirmation, k.code) {
-                    (Confirmation::Delete, KeyCode::Char('d')) => {
+                    (Confirmation::Delete, KeyCode::Char('x')) => {
                         state.profiles.remove(state.active_profile_idx);
                         // Selection moves up only if the deleted profile was the last one;
                         // otherwise the next profile takes its index
@@ -543,7 +617,7 @@ pub fn handle_main_screen_event(
                         handle_profile_nav(state, offset);
                     }
                     (Confirmation::EmptyRun, KeyCode::Enter) => {
-                        run_active_profile(state, terminal);
+                        run_active_profile(state, terminal, None);
                     }
                     _ => {}
                 }
@@ -571,43 +645,52 @@ pub fn handle_main_screen_event(
                         }
                     }
                     KeyCode::Enter => {
+                        let launch = Launch::Play { record: false };
                         if let Some(profile) = active_profile
-                            && profile.build_cmd(&state.profiles_dir, true).is_some()
+                            && profile
+                                .build_cmd(&state.profiles_dir, true, launch)
+                                .is_some()
                         {
                             // Hints new users that files are added separately, not after Enter
                             if profile.files.is_empty() && profile.last_played.is_none() {
                                 state.pending_confirmation = Some(Confirmation::EmptyRun);
                             } else {
-                                run_active_profile(state, terminal);
+                                run_active_profile(state, terminal, None);
                             }
                         }
                     }
-                    KeyCode::Char('a') if k.modifiers.contains(KeyModifiers::ALT) => {
-                        if profiles_count > 0 {
-                            state.screenshot_action =
-                                cycle(&ScreenshotAction::ALL, state.screenshot_action);
-                        }
-                    }
-                    KeyCode::Char('a') => {
+                    KeyCode::Char('a') if !k.modifiers.contains(KeyModifiers::ALT) => {
                         state.profiles.push(create_new_profile(state));
                         state.active_profile_idx = state.profiles.len() - 1;
                         state.levelstat_offset = 0;
                     }
-                    KeyCode::Char('d') if profiles_count > 0 => {
+                    KeyCode::Char('x') if profiles_count > 0 => {
                         state.pending_confirmation = Some(Confirmation::Delete);
+                    }
+                    KeyCode::Char('d') if k.modifiers.contains(KeyModifiers::ALT) => {
+                        cd_to_path_or_home(
+                            &mut state.file_explorer,
+                            Some(state.demo_folder.clone()),
+                        );
+                        state.active_screen = Screen::DemoFolderBrowser;
+                    }
+                    KeyCode::Char('d')
+                        if active_profile
+                            .as_deref()
+                            .is_some_and(Profile::supports_demos) =>
+                    {
+                        open_demo_manager(state);
+                    }
+                    KeyCode::Char('r') => {
+                        if let Some(profile) = active_profile.filter(|p| p.supports_demos()) {
+                            profile.recording = !profile.recording;
+                        }
                     }
                     KeyCode::Left | KeyCode::Char('h') => {
                         handle_page_nav(state, -1);
                     }
                     KeyCode::Right | KeyCode::Char('l') => {
                         handle_page_nav(state, 1);
-                    }
-                    KeyCode::Char('g')
-                        if k.modifiers.contains(KeyModifiers::ALT)
-                            && profiles_count > 0
-                            && state.screenshot_action != ScreenshotAction::None =>
-                    {
-                        state.screenshot_mode = cycle(&ScreenshotMode::ALL, state.screenshot_mode);
                     }
                     KeyCode::Char(' ') if profiles_count > 0 => {
                         if let Some(profile) = &active_profile {
@@ -619,15 +702,6 @@ pub fn handle_main_screen_event(
                     }
                     KeyCode::Char('2') if profiles_count > 0 => {
                         open_iwad_picker(state);
-                    }
-                    KeyCode::Char('f')
-                        if k.modifiers.contains(KeyModifiers::ALT) && profiles_count > 0 =>
-                    {
-                        cd_to_path_or_home(
-                            &mut state.file_explorer,
-                            state.screenshot_folder.clone().into(),
-                        );
-                        state.active_screen = Screen::ScreenshotFolderBrowser;
                     }
                     KeyCode::Char('3') if profiles_count > 0 => {
                         state.active_screen = Screen::FileManager;
@@ -659,9 +733,12 @@ pub fn handle_main_screen_event(
                         if k.modifiers.contains(KeyModifiers::ALT) {
                             state.color_scheme = cycle(&ThemeType::ALL, state.color_scheme);
                         } else {
-                            if let Some(cmd) = (active_profile.as_deref())
-                                .and_then(|p| p.build_cmd(&state.profiles_dir, true))
-                            {
+                            if let Some(cmd) = active_profile.as_deref().and_then(|p| {
+                                let launch = Launch::Play {
+                                    record: p.recording,
+                                };
+                                p.build_cmd(&state.profiles_dir, true, launch)
+                            }) {
                                 state.just_copied_commandline = true;
                                 state
                                     .clipboard
@@ -681,20 +758,26 @@ pub fn handle_main_screen_event(
                             profile.primerun_mode = cycle(&WrapperMode::ALL, profile.primerun_mode);
                         }
                     }
+                    KeyCode::Char('s') if k.modifiers.contains(KeyModifiers::ALT) => {
+                        cd_to_path_or_home(
+                            &mut state.file_explorer,
+                            Some(state.screenshot_folder.clone()),
+                        );
+                        state.active_screen = Screen::ScreenshotFolderBrowser;
+                    }
                     KeyCode::Char('s')
                         if active_profile
                             .as_deref()
-                            .is_some_and(Profile::has_levelstat) =>
+                            .is_some_and(Profile::supports_levelstat) =>
                     {
                         state.show_levelstat = !state.show_levelstat;
                     }
-                    KeyCode::Char('[') if profiles_count > 0 => {
+                    // Offsets count back from the latest session, so Prev is +1
+                    KeyCode::Char(c @ ('[' | ']')) if profiles_count > 0 => {
                         let sessions_count = active_profile.map_or(0, |p| p.levelstats.len());
-                        state.levelstat_offset =
-                            (state.levelstat_offset + 1).min(sessions_count.saturating_sub(1));
-                    }
-                    KeyCode::Char(']') if profiles_count > 0 => {
-                        state.levelstat_offset = state.levelstat_offset.saturating_sub(1);
+                        let step = if c == '[' { 1 } else { -1 };
+                        let offset = state.levelstat_offset.min(sessions_count.saturating_sub(1));
+                        state.levelstat_offset = wrap_index_offset(offset, step, sessions_count);
                     }
                     KeyCode::Char('o') if profiles_count > 0 => {
                         if k.modifiers.contains(KeyModifiers::ALT) {
@@ -711,105 +794,163 @@ pub fn handle_main_screen_event(
     }
 }
 
-/// Shorter sessions (e.g. crashes, quick config checks) leave playtime stats untouched.
+/// Shorter sessions (e.g. crashes, quick config checks) leave playtime stats untouched,
+/// unless they recorded a demo or completed a level.
 const MIN_COUNTED_SESSION: Duration = Duration::from_secs(60);
 
-fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal) {
+/// Plays the profile, recording a demo if recording is on, or plays `playback_demo` back.
+/// Playback leaves stats, levelstat and demos untouched.
+pub fn run_active_profile(
+    state: &mut State,
+    terminal: &mut DefaultTerminal,
+    playback_demo: Option<&str>,
+) {
     let Some(profile) = state.profiles.get_mut(state.active_profile_idx) else {
         return;
     };
-    if let Some(mut cmd) = profile.build_cmd(&state.profiles_dir, true) {
+    let started_at = Instant::now();
+    let started_at_local = Local::now();
+    let record = playback_demo.is_none() && profile.recording && profile.supports_demos();
+    let launch = match playback_demo {
+        Some(demo) => Launch::Playback { demo },
+        None => Launch::Play { record },
+    };
+    let Some(mut cmd) = profile.build_cmd(&state.profiles_dir, true, launch) else {
+        return;
+    };
+    info!(
+        "Launching profile \"{}\": {:?}",
+        profile.display_title(),
+        cmd
+    );
+    let work_dir = profile.work_dir(&state.profiles_dir);
+    // A flatpak's screenshots folder too, as granting a missing one would leave
+    // the port unable to save there
+    let flatpak_screenshots_dir = match &profile.sourceport {
+        Some(sourceport @ Sourceport::Flatpak { .. }) => {
+            get_screenshots_folder(sourceport, &work_dir)
+        }
+        _ => None,
+    };
+    for dir in std::iter::once(work_dir.clone()).chain(flatpak_screenshots_dir) {
+        if let Err(e) = fs::create_dir_all(&dir) {
+            warn!("Failed to create {dir:?}: {e}");
+        }
+    }
+    if let Err(e) = clear_levelstat(&work_dir) {
+        warn!("Failed to remove previous levelstat in {work_dir:?}: {e}");
+    }
+    // Some ports, rather than overwrite it, would record under another name
+    if profile.supports_demos()
+        && let Some(modified) = leftover_demo_time(&work_dir)
+    {
+        info!("Found a demo left in {work_dir:?}, saving it");
+        save_demo(profile, &work_dir, modified, &state.demo_folder);
+    }
+    restore_terminal();
+    let status = cmd.spawn().unwrap().wait().unwrap();
+    let session_playtime = started_at.elapsed();
+    let playtime = format_playtime(session_playtime);
+    if status.success() {
         info!(
-            "Launching profile \"{}\": {:?}",
+            "Profile \"{}\" exited after {}",
             profile.display_title(),
-            cmd
+            playtime
         );
-        let work_dir = profile.work_dir(&state.profiles_dir);
-        // A flatpak's screenshots folder too, as granting a missing one would leave
-        // the port unable to save there
-        let flatpak_screenshots_dir = match &profile.sourceport {
-            Some(sourceport @ Sourceport::Flatpak { .. }) => {
-                get_screenshots_folder(sourceport, &work_dir)
-            }
-            _ => None,
-        };
-        for dir in std::iter::once(work_dir.clone()).chain(flatpak_screenshots_dir) {
-            if let Err(e) = fs::create_dir_all(&dir) {
-                warn!("Failed to create {dir:?}: {e}");
-            }
+    } else {
+        warn!(
+            "Profile \"{}\" exited after {} with {}",
+            profile.display_title(),
+            playtime,
+            status
+        );
+    }
+    if playback_demo.is_none() {
+        let levelstat = read_levelstat(&work_dir, started_at_local).unwrap_or_else(|e| {
+            error!("Failed to read levelstat in {work_dir:?}: {e}");
+            None
+        });
+        let completed_levels = levelstat.is_some();
+        // A recorded run gets an entry even without levels, linking to its demo
+        let levelstat = levelstat.or_else(|| {
+            (record && profile.supports_levelstat()).then(|| LevelstatSession {
+                started_at: started_at_local,
+                lines: Vec::new(),
+            })
+        });
+        if let Some(session) = levelstat {
+            info!("Saved levelstat of {} levels", session.lines.len());
+            profile.levelstats.push(session);
+            state.levelstat_offset = 0;
         }
-        if let Err(e) = clear_levelstat(&work_dir) {
-            warn!("Failed to remove previous levelstat in {work_dir:?}: {e}");
-        }
-        let started_at = Instant::now();
-        let started_at_local = Local::now();
-        restore_terminal();
-        let status = cmd.spawn().unwrap().wait().unwrap();
-        let session_playtime = started_at.elapsed();
-        let playtime = format_playtime(session_playtime);
-        if status.success() {
-            info!(
-                "Profile \"{}\" exited after {}",
-                profile.display_title(),
-                playtime
-            );
-        } else {
-            warn!(
-                "Profile \"{}\" exited after {} with {}",
-                profile.display_title(),
-                playtime,
-                status
-            );
-        }
-        if session_playtime >= MIN_COUNTED_SESSION {
+        if record || completed_levels || session_playtime >= MIN_COUNTED_SESSION {
             profile.last_played = Some(started_at_local);
             profile.last_session_playtime = session_playtime;
             profile.total_playtime = profile.total_playtime.add(session_playtime);
         } else {
             info!(
-                "Session shorter than {}, not counted",
+                "Session shorter than {} with no levels completed, not counted",
                 format_playtime(MIN_COUNTED_SESSION)
             );
         }
-        match read_levelstat(&work_dir, started_at_local) {
-            Ok(Some(session)) => {
-                info!("Saved levelstat of {} levels", session.lines.len());
-                profile.levelstats.push(session);
-                state.levelstat_offset = 0;
-            }
-            Ok(None) => {}
-            Err(e) => error!("Failed to read levelstat in {work_dir:?}: {e}"),
-        }
-        if state.screenshot_action != ScreenshotAction::None {
-            let target_folder = match state.screenshot_mode {
-                ScreenshotMode::SingleFolder => PathBuf::from(&state.screenshot_folder),
-                ScreenshotMode::PerProfile => {
-                    PathBuf::from(&state.screenshot_folder).join(profile.display_title())
+    }
+    if record && !save_demo(profile, &work_dir, started_at_local, &state.demo_folder) {
+        warn!("No demo recorded in {work_dir:?}");
+    }
+    if !state.screenshot_folder.is_empty() {
+        let target_folder = Path::new(&state.screenshot_folder).join(profile.display_title());
+        match (profile.sourceport.as_ref()).and_then(|sp| get_screenshots_folder(sp, &work_dir)) {
+            Some(screenshots_folder) => {
+                if let Err(e) =
+                    move_screenshots(&screenshots_folder, &target_folder, started_at_local)
+                {
+                    error!(
+                        "Failed to move screenshots from {:?} to {:?}: {}",
+                        screenshots_folder, target_folder, e
+                    );
                 }
-            };
-            match (profile.sourceport.as_ref()).and_then(|sp| get_screenshots_folder(sp, &work_dir))
+            }
+            None => warn!(
+                "Screenshots folder unknown for profile \"{}\", skipping screenshot transfer",
+                profile.display_title()
+            ),
+        }
+    }
+    sort_profiles(state);
+    *terminal = init_terminal();
+}
+
+/// Saves the demo recorded in `work_dir` as a personal demo of `profile`, named after
+/// `recorded_at`, in `demo_folder` if set. False if there was none.
+/// The run's levelstat, if any, is saved beside it.
+fn save_demo(
+    profile: &mut Profile,
+    work_dir: &Path,
+    recorded_at: DateTime<Local>,
+    demo_folder: &str,
+) -> bool {
+    let target_dir =
+        (!demo_folder.is_empty()).then(|| Path::new(demo_folder).join(profile.display_title()));
+    match save_recorded_demo(work_dir, recorded_at, target_dir.as_deref()) {
+        Ok(Some(path)) => {
+            info!("Saved demo {path:?}");
+            let levelstat = (profile.levelstats.iter()).rfind(|s| s.started_at == recorded_at);
+            if let Some(session) = levelstat.filter(|s| !s.lines.is_empty())
+                && let Err(e) = write_levelstat(&path, &session.lines)
             {
-                Some(screenshots_folder) => {
-                    if let Err(e) = copy_screenshots(
-                        &screenshots_folder,
-                        &target_folder,
-                        started_at_local,
-                        state.screenshot_action == ScreenshotAction::Move,
-                    ) {
-                        error!(
-                            "Failed to transfer screenshots from {:?} to {:?}: {}",
-                            screenshots_folder, target_folder, e
-                        );
-                    }
-                }
-                None => warn!(
-                    "Screenshots folder unknown for profile \"{}\", skipping screenshot transfer",
-                    profile.display_title()
-                ),
+                error!("Failed to save levelstat beside demo {path:?}: {e}");
             }
+            profile.personal_demos.push(Demo {
+                path: path.display().to_string(),
+                recorded_at,
+            });
+            true
         }
-        sort_profiles(state);
-        *terminal = init_terminal();
+        Ok(None) => false,
+        Err(e) => {
+            error!("Failed to save demo recorded in {work_dir:?}: {e}");
+            true
+        }
     }
 }
 
@@ -850,6 +991,7 @@ fn handle_profile_swap(state: &mut State, offset: i32) {
 
 fn create_new_profile(state: &State) -> Profile {
     let default_profile = Profile {
+        id: Uuid::new_v4(),
         sourceport: state.last_sourceport.clone(),
         iwad: state.last_iwad_path.clone(),
         created_at: Local::now(),
@@ -872,10 +1014,7 @@ fn create_new_profile(state: &State) -> Profile {
 }
 
 fn sort_profiles(state: &mut State) {
-    let active_profile_created_at = state
-        .profiles
-        .get(state.active_profile_idx)
-        .map(|p| p.created_at);
+    let active_profile_id = state.profiles.get(state.active_profile_idx).map(|p| p.id);
     match state.profile_ordering {
         ProfileSorting::Recency => {
             state
@@ -889,12 +1028,12 @@ fn sort_profiles(state: &mut State) {
         }
         ProfileSorting::Manual => {}
     }
-    if let Some(created_at) = active_profile_created_at {
+    if let Some(id) = active_profile_id {
         state.active_profile_idx = state
             .profiles
             .iter()
             .enumerate()
-            .find(|(_, p)| p.created_at == created_at)
+            .find(|(_, p)| p.id == id)
             .map_or(0, |(idx, _)| idx);
     }
 }

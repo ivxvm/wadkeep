@@ -4,12 +4,14 @@ use ratatui::layout::{
 };
 
 pub const SECTION_CHROME: u16 = 4; // Borders + padding
-// Hidden option lines stay as blank lines, so the height doesn't change with them
-const OPTIONS_HEIGHT: u16 = 5 + SECTION_CHROME;
+const OPTIONS_HEIGHT: u16 = 4 + SECTION_CHROME;
 const WRAPPERS_HEIGHT: u16 = 3 + SECTION_CHROME;
+const DEMOS_HEIGHT: u16 = 3 + SECTION_CHROME;
 const STATS_HEIGHT: u16 = 5 + SECTION_CHROME;
-// Fits "Last played: 06 Aug 2026, 12:32"
+// Fits "Last played: 06 Aug 2026, 12:32"; wrappers get it too, so the columns line up
 const STATS_SPLIT_WIDTH: u16 = 31 + SECTION_CHROME;
+// Fits a default demo name, e.g. "2026_12_18_14_03_22"
+const DEMOS_MIN_WIDTH: u16 = 19 + SECTION_CHROME;
 // Fits a typical levelstat line, e.g. "MAP01 -  0:32.11 ( 0:32)  K: 20/20   I:  5/9   S: 1/2"
 const LEVELSTAT_MIN_WIDTH: u16 = 54 + SECTION_CHROME;
 // One content line; with less room a shrinkable section is hidden
@@ -23,6 +25,9 @@ pub struct MainLayout {
     pub iwad_area: Rect,
     pub files_area: Rect,
     pub wrappers_area: Rect,
+    /// Beside wrappers if both fit, or below them with the commandline below the profiles;
+    /// `None` without demos, or without room for them
+    pub demos_area: Option<Rect>,
     pub stats_area: Rect,
     /// Beside stats if both fit, else they share `stats_area`; `None` without levelstat too
     pub levelstat_area: Option<Rect>,
@@ -38,11 +43,12 @@ impl MainLayout {
     /// collapsed if it would leave fewer than `MIN_PROFILE_ROWS`, and options hidden if not
     /// even one profile row would be left. `commandline_height` gives the commandline
     /// section's height (chrome included) at a width, collapsed or not.
-    /// Sourceport, IWAD and files always get their full height. Stats shrinks or hides
-    /// first, then wrappers.
+    /// Sourceport, IWAD and files always get their full height. Demos below wrappers shrink
+    /// or hide first, then stats, then wrappers.
     pub fn build(
         area: Rect,
         files_count: usize,
+        with_demos: bool,
         with_levelstat: bool,
         commandline_height: impl Fn(u16, bool) -> u16,
     ) -> Self {
@@ -53,7 +59,8 @@ impl MainLayout {
         let mut commandline_collapsed = false;
 
         let right_commandline_height = commandline_height(details_area.width, false);
-        let (details_top_area, commandline_area, options_area) = if details_area.height
+        let (details_top_area, commandline_area, options_area, commandline_below) = if details_area
+            .height
             >= details_min_height + right_commandline_height + OPTIONS_HEIGHT
         {
             // Commandline and options split the rest about evenly, each getting at least
@@ -68,7 +75,7 @@ impl MainLayout {
                 Fill(1),
             ])
             .areas(details_area);
-            (top, commandline, options)
+            (top, commandline, options, false)
         } else {
             // Not enough room on the right: move commandline and options below the profiles,
             // and let files take the spare height
@@ -90,7 +97,7 @@ impl MainLayout {
                 [profiles, commandline, options] = below_profiles(true, 0);
             }
             profiles_area = profiles;
-            (details_area, commandline, options)
+            (details_area, commandline, options, true)
         };
         // Height for a section that shrinks to its first lines, or hides below one line
         let shrunk = |available: u16, full: u16| match available {
@@ -100,20 +107,39 @@ impl MainLayout {
         let spare_height = details_top_area.height.saturating_sub(details_fixed_height);
         let wrappers_height = shrunk(spare_height, WRAPPERS_HEIGHT);
         let stats_height = shrunk(spare_height - wrappers_height, STATS_HEIGHT);
+        let demos_standalone = with_demos && commandline_below;
+        let demos_height = match demos_standalone {
+            true => shrunk(spare_height - wrappers_height - stats_height, DEMOS_HEIGHT),
+            false => 0,
+        };
         let [
             sourceport_area,
             iwad_area,
             files_area,
             wrappers_area,
+            standalone_demos_area,
             stats_area,
         ] = Layout::vertical([
             Length(5),
             Length(5),
             Min(files_height),
             Length(wrappers_height),
+            Length(demos_height),
             Length(stats_height),
         ])
         .areas(details_top_area);
+        let (wrappers_area, demos_area) = if demos_standalone {
+            (
+                wrappers_area,
+                Some(standalone_demos_area).filter(|a| a.height > 0),
+            )
+        } else if with_demos && wrappers_area.width >= STATS_SPLIT_WIDTH + DEMOS_MIN_WIDTH {
+            let [wrappers, demos] =
+                Layout::horizontal([Length(STATS_SPLIT_WIDTH), Fill(1)]).areas(wrappers_area);
+            (wrappers, Some(demos))
+        } else {
+            (wrappers_area, None)
+        };
         let (stats_area, levelstat_area) =
             if with_levelstat && stats_area.width >= STATS_SPLIT_WIDTH + LEVELSTAT_MIN_WIDTH {
                 let [stats, levelstat] =
@@ -129,6 +155,7 @@ impl MainLayout {
             iwad_area,
             files_area,
             wrappers_area,
+            demos_area,
             stats_area,
             levelstat_area,
             commandline_area,

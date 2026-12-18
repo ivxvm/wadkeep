@@ -30,7 +30,7 @@ pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
     let file_hints: &[(&str, &str)] = if state.profiles[state.active_profile_idx].files.is_empty() {
         &[("A", "Add")]
     } else {
-        &[("A", "Add"), ("E", "Edit"), ("D", "Delete")]
+        &[("A", "Add"), ("E", "Edit"), ("X", "Delete")]
     };
     let hints: &[&[(&str, &str)]] = match state.pending_confirmation {
         Some(_) => &[],
@@ -60,9 +60,9 @@ pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
         let style = if !fs::exists(f).unwrap_or(false) {
             state.theme.file_error
         } else if active_profile.primary_file.as_ref() == Some(f) {
-            state.theme.file_primary
-        } else {
             state.theme.file_secondary
+        } else {
+            state.theme.file_primary
         };
         ellipsize_path(f, path_width).set_style(style)
     }))
@@ -92,7 +92,7 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
         Event::Key(k) if k.kind == KeyEventKind::Press => match state.active_file_manager_screen {
             FileManagerScreen::Main if state.pending_confirmation.is_some() => {
                 if state.pending_confirmation.take() == Some(Confirmation::Delete)
-                    && k.code == KeyCode::Char('d')
+                    && k.code == KeyCode::Char('x')
                 {
                     active_profile.files.remove(state.active_file_idx);
                     active_profile.invalidate();
@@ -126,7 +126,7 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                     cd_to_path_or_home(&mut state.file_explorer, active_file);
                     state.active_file_manager_screen = FileManagerScreen::AddFile;
                 }
-                KeyCode::Char('d') if !active_profile.files.is_empty() => {
+                KeyCode::Char('x') if !active_profile.files.is_empty() => {
                     state.pending_confirmation = Some(Confirmation::Delete);
                 }
                 KeyCode::Char('e') if !active_profile.files.is_empty() => {

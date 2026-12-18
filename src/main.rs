@@ -13,6 +13,7 @@ use std::{
 };
 
 mod components;
+mod demos;
 mod helpers;
 mod levelstat;
 mod logging;
@@ -26,10 +27,9 @@ use helpers::*;
 use logging::*;
 use profile::{Profile, ProfileSorting};
 use screens::{
-    Screen, file_browser::*, file_manager::*, iwad_picker::*, main_screen::*, proton_picker::*,
-    sourceport_picker::*,
+    Screen, demo_manager::*, file_browser::*, file_manager::*, iwad_picker::*, main_screen::*,
+    proton_picker::*, sourceport_picker::*,
 };
-use screenshots::{ScreenshotAction, ScreenshotMode};
 use sourceport::{FlatpakApp, Sourceport};
 use theme::*;
 
@@ -59,6 +59,13 @@ struct State {
     active_screen: Screen,
     #[serde(skip)]
     active_file_manager_screen: FileManagerScreen,
+    #[serde(skip)]
+    active_demo_manager_screen: DemoManagerScreen,
+    /// Personal demos newest first, then external ones
+    #[serde(skip)]
+    active_demo_idx: usize,
+    #[serde(skip)]
+    demo_rename_input: Option<TextInput>,
     #[serde(skip)]
     should_exit: bool,
     #[serde(skip)]
@@ -93,15 +100,17 @@ struct State {
     profiles: Vec<Profile>,
     profile_ordering: ProfileSorting,
     color_scheme: ThemeType,
-    screenshot_action: ScreenshotAction,
-    screenshot_mode: ScreenshotMode,
+    /// Screenshots are moved here, grouped by profile, unless empty
     screenshot_folder: String,
+    /// Recorded demos are moved here, grouped by profile, unless empty
+    demo_folder: String,
     recent_sourceports: Vec<String>,
     recent_iwads: Vec<String>,
     #[serde(alias = "last_sourceport_path")]
     last_sourceport: Option<Sourceport>,
     last_iwad_path: Option<String>,
     last_file_path: Option<String>,
+    last_demo_path: Option<String>,
 }
 
 fn parse_args() -> Result<Option<PathBuf>, String> {
@@ -172,12 +181,6 @@ fn app(config_path: &Path) -> std::io::Result<()> {
         .parent()
         .map_or_else(PathBuf::new, Path::to_path_buf)
         .join("profiles");
-    if state.screenshot_folder.is_empty() {
-        state.screenshot_folder = dirs::picture_dir()
-            .or_else(|| dirs::home_dir())
-            .map(|p| p.join("idtome/").display().to_string())
-            .unwrap_or_default();
-    }
     if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
         profile.invalidate();
     }
@@ -208,10 +211,15 @@ fn render(state: &State, frame: &mut Frame) {
             FileManagerScreen::Main => render_file_manager_screen(state, frame),
             _ => render_file_browser_screen(state, frame),
         },
+        Screen::DemoManager => match state.active_demo_manager_screen {
+            DemoManagerScreen::Main => render_demo_manager_screen(state, frame),
+            _ => render_file_browser_screen(state, frame),
+        },
         Screen::ProtonPicker => render_proton_picker_screen(state, frame),
         Screen::SourceportFileBrowser
         | Screen::IwadFileBrowser
-        | Screen::ScreenshotFolderBrowser => render_file_browser_screen(state, frame),
+        | Screen::ScreenshotFolderBrowser
+        | Screen::DemoFolderBrowser => render_file_browser_screen(state, frame),
     }
 }
 
@@ -222,10 +230,12 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
         Screen::FlatpakPicker => handle_flatpak_picker_event(&event, &mut state),
         Screen::IwadPicker => handle_iwad_picker_event(&event, &mut state),
         Screen::FileManager => handle_file_manager_event(&event, &mut state),
+        Screen::DemoManager => handle_demo_manager_event(&event, &mut state, terminal),
         Screen::ProtonPicker => handle_proton_picker_event(&event, &mut state),
         Screen::SourceportFileBrowser
         | Screen::IwadFileBrowser
-        | Screen::ScreenshotFolderBrowser => {
+        | Screen::ScreenshotFolderBrowser
+        | Screen::DemoFolderBrowser => {
             if let Event::Key(k) = event
                 && k.kind == KeyEventKind::Press
             {
@@ -240,8 +250,15 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                             _ => Screen::Main,
                         };
                     }
+                    KeyCode::Char('c') if is_folder_browser(&state.active_screen) => {
+                        match state.active_screen {
+                            Screen::ScreenshotFolderBrowser => state.screenshot_folder.clear(),
+                            _ => state.demo_folder.clear(),
+                        }
+                        state.active_screen = Screen::Main;
+                    }
                     KeyCode::Enter => {
-                        if (state.active_screen == Screen::ScreenshotFolderBrowser
+                        if (is_folder_browser(&state.active_screen)
                             || !try_open_folder(&mut state.file_explorer))
                             && let Some(path) = state
                                 .file_explorer
@@ -263,6 +280,9 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                                 Screen::ScreenshotFolderBrowser => {
                                     state.screenshot_folder = path.clone();
                                 }
+                                Screen::DemoFolderBrowser => {
+                                    state.demo_folder = path.clone();
+                                }
                                 _ => {}
                             }
                             state.active_screen = Screen::Main;
@@ -275,4 +295,11 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
             }
         }
     }
+}
+
+fn is_folder_browser(screen: &Screen) -> bool {
+    matches!(
+        screen,
+        Screen::ScreenshotFolderBrowser | Screen::DemoFolderBrowser
+    )
 }

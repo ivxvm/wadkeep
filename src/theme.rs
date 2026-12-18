@@ -28,6 +28,8 @@ pub struct Theme {
     pub stat_primary: Style,
     pub stat_secondary: Style,
     pub commandline_preview: Style,
+    /// Text standing in for missing data, e.g. "No demos recorded"
+    pub placeholder: Style,
 }
 
 impl Default for Theme {
@@ -79,6 +81,7 @@ pub fn get_theme(theme_type: ThemeType) -> Theme {
             stat_primary: Color::White.into(),
             stat_secondary: Color::White.into(),
             commandline_preview: Color::White.into(),
+            placeholder: Color::White.into(),
         },
         _ => Theme {
             block_border: Color::White.into(),
@@ -92,7 +95,7 @@ pub fn get_theme(theme_type: ThemeType) -> Theme {
             file_secondary: Style::default().fg(Color::Green),
             file_error: Style::default().fg(Color::Red),
             wrapper_on: Color::Green.into(),
-            wrapper_off: Color::Red.into(),
+            wrapper_off: Color::Cyan.into(),
             proton_version: Color::Magenta.into(),
             proton_used: Color::Blue.into(),
             proton_unused: Color::Green.into(),
@@ -101,6 +104,7 @@ pub fn get_theme(theme_type: ThemeType) -> Theme {
             stat_primary: Color::Blue.into(),
             stat_secondary: Color::Green.into(),
             commandline_preview: Color::DarkGray.into(),
+            placeholder: Color::DarkGray.into(),
             option_primary: Color::Green.into(),
             option_secondary: Color::Cyan.into(),
         },
