@@ -15,7 +15,7 @@ use crate::{
     State,
     components::hints::{border_hints, render_hints, split_off_hints},
     helpers::wrap_index_offset,
-    map_names::read_map_names,
+    mapnames::read_map_names,
     profile::{Profile, WarpTo},
     screens::Screen,
     screens::main_layout::SECTION_CHROME,

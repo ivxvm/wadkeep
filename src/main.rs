@@ -17,7 +17,7 @@ mod demos;
 mod helpers;
 mod levelstat;
 mod logging;
-mod map_names;
+mod mapnames;
 mod profile;
 mod screens;
 mod screenshots;
