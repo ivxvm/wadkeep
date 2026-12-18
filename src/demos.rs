@@ -123,7 +123,7 @@ fn move_file(path: &Path, target: &Path) -> io::Result<()> {
 /// along with its levelstat.
 pub fn rename_demo(path: &str, stem: &str) -> io::Result<String> {
     let stem = stem.trim();
-    if stem.is_empty() || stem.contains(std::path::MAIN_SEPARATOR) {
+    if stem.is_empty() || stem.contains(std::path::is_separator) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let path = Path::new(path);
