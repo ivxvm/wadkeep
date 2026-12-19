@@ -138,7 +138,7 @@ impl Profile {
         if self.primerun_mode == Some(WrapperMode::Bin) {
             argv.push("prime-run".into());
         }
-        if self.umu_protonpath.is_some() {
+        if self.launch_protonpath().is_some() {
             argv.push("umu-run".into());
         }
         let playback_demo = match launch {
@@ -188,7 +188,7 @@ impl Profile {
         if include_extra {
             cmd.args(extra_args);
         }
-        if let Some(protonpath) = &self.umu_protonpath {
+        if let Some(protonpath) = self.launch_protonpath() {
             cmd.env("PROTONPATH", protonpath);
             // umu defaults (5s timeout, 3 retries per request) stall launch for a long time when offline
             cmd.env("UMU_HTTP_TIMEOUT", "2");
@@ -203,6 +203,18 @@ impl Profile {
                 .env("__VK_LAYER_NV_optimus", "NVIDIA_only");
         }
         Some(cmd)
+    }
+
+    /// Proton is never used for a flatpak, which umu-run can't start.
+    fn launch_protonpath(&self) -> Option<&str> {
+        match self.sourceport {
+            Some(Sourceport::Flatpak { .. }) => None,
+            _ => self.umu_protonpath.as_deref(),
+        }
+    }
+
+    pub fn ignores_protonpath(&self) -> bool {
+        self.umu_protonpath.is_some() && self.launch_protonpath().is_none()
     }
 
     pub fn supports_levelstat(&self) -> bool {

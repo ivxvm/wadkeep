@@ -24,7 +24,7 @@ const HINTS: &[&[(&str, &str)]] = &[
 ];
 
 /// IWADs set in any profile, most used first.
-fn collect_profile_iwads(state: &State) -> Vec<(String, usize)> {
+pub fn collect_profile_iwads(state: &State) -> Vec<(String, usize)> {
     let mut uses: HashMap<&str, usize> = HashMap::new();
     for iwad in state.profiles.iter().filter_map(|p| p.iwad.as_deref()) {
         if !iwad.is_empty() {

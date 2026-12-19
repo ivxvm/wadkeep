@@ -25,7 +25,7 @@ const HINTS: &[&[(&str, &str)]] = &[
 ];
 
 /// Sourceports set in any profile, most used first.
-fn collect_profile_sourceports(state: &State) -> Vec<(Sourceport, usize)> {
+pub fn collect_profile_sourceports(state: &State) -> Vec<(Sourceport, usize)> {
     let mut uses: HashMap<&Sourceport, usize> = HashMap::new();
     for sp in state.profiles.iter().filter_map(|p| p.sourceport.as_ref()) {
         if !sp.to_string().is_empty() {

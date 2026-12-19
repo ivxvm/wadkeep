@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod cli;
 mod components;
 mod demos;
 mod helpers;
@@ -39,7 +40,7 @@ use theme::*;
 #[educe(Default)]
 #[serde(default)]
 struct State {
-    #[serde(skip)]
+    /// Persisted so the selection, including one made with `idtome select`, survives restarts
     active_profile_idx: usize,
     #[serde(skip)]
     active_file_idx: usize,
@@ -131,42 +132,58 @@ struct State {
     last_demo_path: Option<String>,
 }
 
-fn parse_args() -> Result<Option<PathBuf>, String> {
+fn parse_args() -> Result<(Option<PathBuf>, Option<cli::Command>), String> {
     let mut config_path = None;
+    let mut positional = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
+        // Arguments after the command name are its own, as in clap
+        if !positional.is_empty() {
+            positional.push(arg);
+            continue;
+        }
         match arg.as_str() {
             "-c" | "--config" => {
-                let path = args
-                    .next()
-                    .ok_or_else(|| format!("{arg} requires a path"))?;
+                let path = args.next().ok_or_else(|| {
+                    let arg = cli::quote(format!("{arg} <PATH>"));
+                    format!("a value is required for {arg} but none was supplied")
+                })?;
                 config_path = Some(PathBuf::from(path));
             }
-            "-h" | "--help" => {
-                println!("Usage: idtome [-c|--config <path>]");
-                std::process::exit(0);
-            }
+            "-h" | "--help" => return Ok((config_path, Some(cli::Command::Help))),
             _ => match arg.strip_prefix("--config=") {
                 Some(path) => config_path = Some(PathBuf::from(path)),
-                None => return Err(format!("Unknown argument: {arg}")),
+                None if arg.starts_with('-') => {
+                    return Err(format!("unexpected argument {} found", cli::quote(&arg)));
+                }
+                None => positional.push(arg),
             },
         }
     }
-    Ok(config_path)
+    let mut positional = positional.into_iter();
+    let command = match positional.next() {
+        Some(name) => Some(cli::parse_command(&name, positional.collect())?),
+        None => None,
+    };
+    Ok((config_path, command))
 }
 
 fn main() -> color_eyre::Result<()> {
-    let config_path = match parse_args() {
-        Ok(path) => path,
+    let (config_path, command) = match parse_args() {
+        Ok(args) => args,
         Err(e) => {
-            eprintln!("{e}\nUsage: idtome [-c|--config <path>]");
+            cli::print_usage_error(&e);
             std::process::exit(2);
         }
     };
+    if let Some(cli::Command::Help) = command {
+        cli::print_help();
+        return Ok(());
+    }
     // Printed before the TUI starts, so stderr is still safe to use here
     match init_logging() {
         Ok(_) => info!("Starting idtome v{}", env!("CARGO_PKG_VERSION")),
-        Err(e) => eprintln!("Logging disabled: {e}"),
+        Err(e) => cli::print_warning(&format!("logging disabled: {e}")),
     }
     color_eyre::install()?;
     let config_path = match config_path {
@@ -174,12 +191,24 @@ fn main() -> color_eyre::Result<()> {
         None => confy::get_configuration_file_path("idtome", None)?,
     };
     info!("Using config {}", config_path.display());
-    app(&config_path)?;
+    match command {
+        Some(command) => {
+            let mut state = load_state(&config_path)?;
+            match cli::run_command(command, &mut state) {
+                Ok(true) => confy::store_path(&config_path, &state)?,
+                Ok(false) => {}
+                Err(e) => {
+                    cli::print_error(&e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        None => app(&config_path)?,
+    }
     Ok(())
 }
 
-fn app(config_path: &Path) -> std::io::Result<()> {
-    let mut terminal = init_terminal();
+fn load_state(config_path: &Path) -> std::io::Result<State> {
     let mut state: State = match confy::load_path(config_path) {
         Ok(state) => state,
         Err(_) => {
@@ -191,14 +220,23 @@ fn app(config_path: &Path) -> std::io::Result<()> {
             Default::default()
         }
     };
-    state.should_exit = false;
-    state.active_file_idx = 0;
-    state.active_proton_idx = 0;
-    state.active_screen = Screen::Main;
+    state.active_profile_idx = state
+        .active_profile_idx
+        .min(state.profiles.len().saturating_sub(1));
     state.profiles_dir = std::path::absolute(config_path)?
         .parent()
         .map_or_else(PathBuf::new, Path::to_path_buf)
         .join("profiles");
+    Ok(state)
+}
+
+fn app(config_path: &Path) -> std::io::Result<()> {
+    let mut state = load_state(config_path)?;
+    let mut terminal = init_terminal();
+    state.should_exit = false;
+    state.active_file_idx = 0;
+    state.active_proton_idx = 0;
+    state.active_screen = Screen::Main;
     if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
         profile.invalidate();
     }

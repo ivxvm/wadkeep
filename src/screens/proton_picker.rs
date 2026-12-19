@@ -21,7 +21,7 @@ pub enum ProtonSource {
 }
 
 impl ProtonSource {
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             ProtonSource::Umu => "UMU",
             ProtonSource::Steam => "Steam",

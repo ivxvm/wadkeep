@@ -42,7 +42,7 @@ use crate::{
     theme::ThemeType,
 };
 
-const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
+pub const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
 
 pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let is_editing = state.extra_args_input.is_some() || state.title_input.is_some();
@@ -843,15 +843,34 @@ pub enum Run<'a> {
     Playback(&'a str),
 }
 
-/// Plays the profile, recording a demo if recording is on, or plays a demo back.
 pub fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal, run: Run) {
+    restore_terminal();
+    if let Err(e) = play_profile(state, state.active_profile_idx, run) {
+        error!("{e}");
+    }
+    *terminal = init_terminal();
+}
+
+pub const IGNORED_PROTON_WARNING: &str =
+    "umu-run is set for a flatpak sourceport, launching without it";
+
+pub fn needs_sourceport_and_iwad(title: &str) -> String {
+    format!("profile `{title}` needs a sourceport and an IWAD to run")
+}
+
+/// Plays the profile, recording a demo if recording is on, or plays a demo back, then
+/// records the session. Expects the terminal free for the port.
+pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), String> {
     let playback_demo = match run {
         Run::Playback(demo) => Some(demo),
         Run::Play | Run::Warp(_) => None,
     };
-    let Some(profile) = state.profiles.get_mut(state.active_profile_idx) else {
-        return;
+    let Some(profile) = state.profiles.get_mut(idx) else {
+        return Err("no profile selected".into());
     };
+    if profile.ignores_protonpath() {
+        warn!("{IGNORED_PROTON_WARNING}");
+    }
     let started_at = Instant::now();
     let started_at_local = Local::now();
     let record = playback_demo.is_none() && profile.recording && profile.supports_demos();
@@ -864,7 +883,7 @@ pub fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal, run
         },
     };
     let Some(mut cmd) = profile.build_cmd(&state.profiles_dir, true, launch) else {
-        return;
+        return Err(needs_sourceport_and_iwad(profile.display_title()));
     };
     info!(
         "Launching profile \"{}\": {:?}",
@@ -904,8 +923,10 @@ pub fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal, run
             );
         }
     }
-    restore_terminal();
-    let status = cmd.spawn().unwrap().wait().unwrap();
+    let status = cmd
+        .spawn()
+        .and_then(|mut child| child.wait())
+        .map_err(|e| format!("failed to run {:?}: {e}", cmd.get_program()))?;
     let session_playtime = started_at.elapsed();
     let playtime = format_playtime(session_playtime);
     if status.success() {
@@ -988,7 +1009,7 @@ pub fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal, run
         }
     }
     sort_profiles(state);
-    *terminal = init_terminal();
+    Ok(())
 }
 
 /// Saves the demo at `path` as a personal demo of `profile` named `stem`, in `demo_folder`
@@ -1060,7 +1081,7 @@ fn handle_profile_swap(state: &mut State, offset: i32) {
     state.active_profile_idx = new_idx;
 }
 
-fn create_new_profile(state: &State) -> Profile {
+pub fn create_new_profile(state: &State) -> Profile {
     let default_profile = Profile {
         id: Uuid::new_v4(),
         sourceport: state.last_sourceport.clone(),
@@ -1109,7 +1130,7 @@ fn sort_profiles(state: &mut State) {
     }
 }
 
-fn format_playtime(duration: Duration) -> String {
+pub fn format_playtime(duration: Duration) -> String {
     let minutes = duration.as_secs() / 60;
     let hours = minutes / 60;
     format!("{}h {}m", hours, minutes - hours * 60)

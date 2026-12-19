@@ -41,6 +41,38 @@ TUI is responsive and adapts to the available space. Below are a few examples of
   </tr>
 </table>
 
+## CLI
+
+Without a command, `idtome` opens the TUI. Profiles can also be managed from the command line. Commands taking `[INDEX|NAME]` work on the selected profile when it's left out, or else on the profile with that index in `idtome list`, or whose name contains the specified string (case-insensitive).
+
+```
+Usage: idtome [OPTIONS] [COMMAND]
+
+Commands:
+  list                                    List profiles, * marks the selected one
+  info [INDEX|NAME]                       Print details of the selected profile, or one found as with select
+  select <INDEX>                          Select a profile by its index from list
+  select <NAME>                           Select a profile by name (case-insensitive, partial match)
+  add [TITLE]                             Add a profile and select it, asking for its sourceport, IWAD and Proton
+  add [TITLE] -e|--empty                  Add a profile without sourceport, IWAD and Proton, silently
+  edit [INDEX|NAME]                       Change the sourceport, IWAD and Proton of the selected profile, or one found as with select
+  files [INDEX|NAME]                      List files of the selected profile, or one found as with select
+  files [INDEX|NAME] add <PATH>...        Add files to it
+  files [INDEX|NAME] delete <INDEX|NAME>  Remove a file from it, found by index or partial file name
+  delete [-f|--force]                     Delete the selected profile; --force skips confirmation
+  delete <INDEX|NAME> [-f]                Delete a profile found the same way as with select
+  run [INDEX|NAME]                        Run the selected profile, or one found the same way as with select
+  cmd [INDEX|NAME]                        Print the commandline of the selected profile, or one found as with select
+  cmd [INDEX|NAME] extra                  Print its extra commandline args
+  cmd [INDEX|NAME] extra <ARGS>...        Replace its extra commandline args
+  cmd [INDEX|NAME] extra -c|--clear       Clear its extra commandline args
+  help                                    Print help
+
+Options:
+  -c, --config <PATH>  Use this config file
+  -h, --help           Print help
+```
+
 ## Disclosure
 
 Initial prototype and general project architecture fully by myself; final polish, consistency and extra features - with heavy AI assistance (Claude Opus 5.5). First commit that uses AI is [`f61ccad`](../../commit/f61ccad3cbaff3b3377c6e95eeefeb80ec6f56e0).
