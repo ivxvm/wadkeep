@@ -1,17 +1,33 @@
 [package]
 name = "idtome"
-version = "0.1.0"
-description = "An example generated using the hello-world template"
+version = "1.0.0"
+description = "Terminal-based profile organizer and launcher for idTech1 games (Doom, Heretic, etc.)"
 authors = ["ivxvm <ivxvm@protonmail.com>"]
 license = "GPL-3.0-or-later"
 edition = "2024"
+homepage = "https://github.com/ivxvm/idtome"
+repository = "https://github.com/ivxvm/idtome"
+
+[package.metadata.deb]
+section = "games"
+priority = "optional"
+extended-description = """\
+TUI and CLI organizer and launcher for idTech1 based games (Doom, Heretic, etc). \
+Manages profiles of sourceport, IWAD and mod files, with demo recording and playback, \
+playtime stats, level warp and umu-launcher support."""
+depends = "" # static musl binary
+assets = [
+    ["target/release/idtome", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/idtome/", "644"],
+    ["CHANGELOG.md", "usr/share/doc/idtome/", "644"],
+]
 
 [dependencies]
 color-eyre = "0.6.5"
 confy = "2.0.0"
 crossterm = "0.29.0"
 ratatui = "0.30.2"
-ratatui-explorer = { git = "https://github.com/ivxvm/ratatui-explorer", branch = "feat/sort-by" }
+ratatui-explorer = { git = "https://github.com/ivxvm/ratatui-explorer", rev = "6c8980d482dc32cb44089cbf7b1d1f96b03b18fa" }
 serde = { version = "1.0.230", features = ["derive"] }
 crustywad = { version = "0.9.6", features = ["mmap"] }
 regex = "1.13.2"
