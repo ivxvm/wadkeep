@@ -42,18 +42,11 @@ impl Default for Theme {
 pub enum ThemeType {
     #[default]
     Native,
-    Alternative,
     BlackAndWhite,
-    Custom,
 }
 
 impl ThemeType {
-    pub const ALL: [Self; 4] = [
-        Self::Native,
-        Self::Alternative,
-        Self::BlackAndWhite,
-        Self::Custom,
-    ];
+    pub const ALL: [Self; 2] = [Self::Native, Self::BlackAndWhite];
 }
 
 pub fn get_theme(theme_type: ThemeType) -> Theme {
@@ -83,7 +76,7 @@ pub fn get_theme(theme_type: ThemeType) -> Theme {
             commandline_preview: Color::White.into(),
             placeholder: Color::White.into(),
         },
-        _ => Theme {
+        ThemeType::Native => Theme {
             block_border: Color::White.into(),
             block_header: Style::default().white(),
             hint_bg: Color::Black,
