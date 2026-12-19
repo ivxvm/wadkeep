@@ -11,7 +11,7 @@ Initial public release.
 
 ### Added
 
-- TUI and CLI interfaces for managing and launching idTech1 game profiles
+- TUI and CLI interfaces for managing and launching Doom engine game profiles
 - Sourceports as plain executables or flatpak packages
 - Demo recording and playback, including adding external demos to a profile
 - Automatic screenshot transfer to a configured folder, with per-profile subfolders

@@ -1,7 +1,7 @@
 [package]
 name = "idtome"
 version = "1.0.0"
-description = "Terminal-based profile organizer and launcher for idTech1 games (Doom, Heretic, etc.)"
+description = "Terminal-based profile organizer and launcher for Doom engine games (Doom, Heretic, Hexen, etc.)"
 authors = ["ivxvm <ivxvm@protonmail.com>"]
 license = "GPL-3.0-or-later"
 edition = "2024"
@@ -12,7 +12,7 @@ repository = "https://github.com/ivxvm/idtome"
 section = "games"
 priority = "optional"
 extended-description = """\
-TUI and CLI organizer and launcher for idTech1 based games (Doom, Heretic, etc). \
+TUI and CLI organizer and launcher for Doom engine games (Doom, Heretic, Hexen, etc). \
 Manages profiles of sourceport, IWAD and mod files, with demo recording and playback, \
 playtime stats, level warp and umu-launcher support."""
 depends = "" # static musl binary

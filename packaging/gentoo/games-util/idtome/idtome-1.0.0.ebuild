@@ -303,7 +303,7 @@ RUST_MIN_VER="1.94.0"
 
 inherit cargo
 
-DESCRIPTION="Terminal-based profile organizer and launcher for idTech1 games"
+DESCRIPTION="Terminal-based profile organizer and launcher for Doom engine games"
 HOMEPAGE="https://github.com/ivxvm/idtome"
 SRC_URI="
 	https://github.com/ivxvm/idtome/archive/refs/tags/v${PV}.tar.gz

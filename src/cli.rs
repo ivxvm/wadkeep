@@ -194,7 +194,7 @@ fn style_spec(spec: &str) -> String {
 }
 
 pub fn print_help() {
-    println!("idTech organizer for mods & episodes");
+    println!("Terminal organizer for mods & episodes");
     println!();
     println!("{}", usage());
     for (heading, rows) in [("Commands:", COMMANDS), ("Options:", OPTIONS)] {
