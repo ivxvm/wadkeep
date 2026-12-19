@@ -47,38 +47,6 @@ const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
 pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let is_editing = state.extra_args_input.is_some() || state.title_input.is_some();
     let confirmation = state.pending_confirmation.filter(|_| !is_editing);
-    // Profiles can only be reordered with manual sorting
-    let nav_hints: &[(&str, &str)] = if state.profile_ordering == ProfileSorting::Manual {
-        &[
-            ("Arrows, H/J/K/L, Tab", "Navigate"),
-            ("Ctrl+Navigate", "Reorder"),
-        ]
-    } else {
-        &[("Arrows, H/J/K/L, Tab", "Navigate")]
-    };
-    let mut hints: Vec<&[(&str, &str)]> = Vec::new();
-    if is_editing {
-        hints.extend([
-            &[("Left/Right, Home/End", "Move Cursor")][..],
-            &[("Enter", "Save")],
-            &[("Esc", "Cancel")],
-        ]);
-    } else if confirmation.is_none() {
-        hints.push(nav_hints);
-        if state.profiles.is_empty() {
-            hints.push(&[("A", "Add")]);
-        } else {
-            hints.push(&[("Enter", "Run"), ("Space", "Rename")]);
-            hints.push(&[("W", "Warp")]);
-            hints.push(&[("A", "Add"), ("X", "Delete")]);
-        }
-        hints.push(&[("/", "About"), ("Esc, Q", "Quit")]);
-    }
-    let [main_area, hints_area] = split_off_hints(frame.area(), &hints);
-    match confirmation {
-        Some(confirmation) => render_confirmation(frame, hints_area, &state.theme, confirmation),
-        None => render_hints(frame, hints_area, &state.theme, &hints),
-    }
 
     let active_profile = state.profiles.get(state.active_profile_idx);
     let active_profile_files = active_profile.map(|p| p.files.clone()).unwrap_or_default();
@@ -112,16 +80,39 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
 
     let has_levelstat = active_profile.is_some_and(Profile::supports_levelstat);
     let has_demos = active_profile.is_some_and(Profile::supports_demos);
-    let main_layout = MainLayout::build(
-        main_area,
-        active_profile_files.len(),
-        has_demos,
-        has_levelstat,
-        |width, collapsed| {
-            let inner_width = width.saturating_sub(SECTION_CHROME);
-            commandline_input.height(&commandline_prefix(collapsed), inner_width) + SECTION_CHROME
-        },
-    );
+    let build_layout = |area| {
+        MainLayout::build(
+            area,
+            active_profile_files.len(),
+            has_demos,
+            has_levelstat,
+            |width, collapsed| {
+                let inner_width = width.saturating_sub(SECTION_CHROME);
+                commandline_input.height(&commandline_prefix(collapsed), inner_width)
+                    + SECTION_CHROME
+            },
+        )
+    };
+    let mut hints = main_hints(state, false);
+    let [mut main_area, mut hints_area] = split_off_hints(frame.area(), &hints);
+    let mut main_layout = build_layout(main_area);
+    // The screens hint can take another hints row, which only hides more sections
+    if !main_layout.hidden_sections.is_empty() {
+        hints = main_hints(state, true);
+        [main_area, hints_area] = split_off_hints(frame.area(), &hints);
+        main_layout = build_layout(main_area);
+    }
+    state
+        .main_has_hidden_sections
+        .set(!main_layout.hidden_sections.is_empty());
+    if state.show_hidden_sections && !main_layout.hidden_sections.is_empty() {
+        main_layout =
+            MainLayout::hidden_page(main_area, &main_layout.hidden_sections, has_levelstat);
+    }
+    match confirmation {
+        Some(confirmation) => render_confirmation(frame, hints_area, &state.theme, confirmation),
+        None => render_hints(frame, hints_area, &state.theme, &hints),
+    }
 
     let profiles_block = Block::bordered()
         .border_style(state.theme.block_border)
@@ -462,6 +453,39 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     frame.render_widget(List::new(lines), options_inner_area);
 }
 
+/// Bottom hints, none during a confirmation, which takes their place.
+fn main_hints(state: &State, with_screens: bool) -> Vec<Vec<(&'static str, &'static str)>> {
+    if state.extra_args_input.is_some() || state.title_input.is_some() {
+        return vec![
+            vec![("Left/Right, Home/End", "Move Cursor")],
+            vec![("Enter", "Save")],
+            vec![("Esc", "Cancel")],
+        ];
+    }
+    if state.pending_confirmation.is_some() {
+        return Vec::new();
+    }
+    let mut nav = vec![("Arrows, H/J/K/L, Tab", "Navigate")];
+    // Profiles can only be reordered with manual sorting
+    if state.profile_ordering == ProfileSorting::Manual {
+        nav.push(("Ctrl+Navigate", "Reorder"));
+    }
+    // Last, so that on two rows it goes below navigation
+    if with_screens {
+        nav.push(("F1/F2", "Screens"));
+    }
+    let mut hints = vec![nav];
+    if state.profiles.is_empty() {
+        hints.push(vec![("A", "Add")]);
+    } else {
+        hints.push(vec![("Enter", "Run"), ("Space", "Rename")]);
+        hints.push(vec![("W", "Warp")]);
+        hints.push(vec![("A", "Add"), ("X", "Delete")]);
+    }
+    hints.push(vec![("/", "About"), ("Esc, Q", "Quit")]);
+    hints
+}
+
 /// The selected session's lines as the port wrote them, the latest ones if not all fit.
 fn render_levelstat<'a>(
     state: &State,
@@ -631,6 +655,10 @@ pub fn handle_main_screen_event(
                 let mut active_profile = state.profiles.get_mut(state.active_profile_idx);
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
+                    KeyCode::F(1) => state.show_hidden_sections = false,
+                    KeyCode::F(2) if state.main_has_hidden_sections.get() => {
+                        state.show_hidden_sections = true;
+                    }
                     KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
                         if k.modifiers.contains(KeyModifiers::CONTROL)
                             && state.profile_ordering == ProfileSorting::Manual
@@ -736,6 +764,7 @@ pub fn handle_main_screen_event(
                         if let Some(profile) = &active_profile {
                             let extra_args = profile.extra_args.clone().unwrap_or_default();
                             state.extra_args_input = Some(TextInput::new(extra_args));
+                            state.show_hidden_sections = false; // Commandline is on the main page
                         }
                     }
                     KeyCode::Char('c') if profiles_count > 0 => {

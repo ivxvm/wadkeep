@@ -84,9 +84,17 @@ struct State {
     title_input: Option<TextInput>,
     #[serde(skip)]
     pending_confirmation: Option<Confirmation>,
+    // TODO: if more Cell fields (values written while rendering) appear, move them out of State
+    // into a separate RenderState that only render_main_screen takes as &mut, and drop the Cells
     /// Profile rows per page, as last rendered; Cell because rendering only borrows State
     #[serde(skip)]
     profiles_page_size: Cell<usize>,
+    /// Main screen shows the sections that don't fit on its main page (F2)
+    #[serde(skip)]
+    show_hidden_sections: bool,
+    /// As last rendered
+    #[serde(skip)]
+    main_has_hidden_sections: Cell<bool>,
     #[serde(skip)]
     just_copied_commandline: bool,
     /// Profiles' work dirs go here, beside the config file

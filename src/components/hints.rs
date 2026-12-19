@@ -155,14 +155,28 @@ impl HintsMode {
     }
 }
 
+/// Groups as slices, whether given as slices, arrays or Vecs.
+fn as_groups<'a>(groups: &'a [impl AsRef<[(&'a str, &'a str)]>]) -> Vec<HintGroup<'a>> {
+    groups.iter().map(AsRef::as_ref).collect()
+}
+
 /// Splits `area` into the screen's main area and a bottom hints area sized for `groups`.
-pub fn split_off_hints(area: Rect, groups: &[HintGroup]) -> [Rect; 2] {
-    let height = HintsMode::pick(groups, area.width).height();
+pub fn split_off_hints<'a>(
+    area: Rect,
+    groups: &'a [impl AsRef<[(&'a str, &'a str)]>],
+) -> [Rect; 2] {
+    let height = HintsMode::pick(&as_groups(groups), area.width).height();
     Layout::vertical([Fill(1), Length(height)]).areas(area)
 }
 
 /// Spreads `(key, label)` groups across `area` in the most readable mode that fits.
-pub fn render_hints(frame: &mut Frame, area: Rect, theme: &Theme, groups: &[HintGroup]) {
+pub fn render_hints<'a>(
+    frame: &mut Frame,
+    area: Rect,
+    theme: &Theme,
+    groups: &'a [impl AsRef<[(&'a str, &'a str)]>],
+) {
+    let groups = &as_groups(groups);
     let mode = match HintsMode::pick(groups, area.width) {
         mode if mode.height() > area.height => HintsMode::Compact,
         mode => mode,

@@ -19,6 +19,15 @@ const SHRUNK_MIN_HEIGHT: u16 = 1 + SECTION_CHROME;
 // Below this, the base commandline collapses to make room for profiles
 const MIN_PROFILE_ROWS: u16 = 5;
 
+/// A section that can be hidden from the main page for lack of room
+#[derive(Clone, Copy, PartialEq)]
+pub enum Section {
+    Wrappers,
+    Demos,
+    Stats,
+    Options,
+}
+
 pub struct MainLayout {
     pub profiles_area: Rect,
     pub sourceport_area: Rect,
@@ -35,6 +44,8 @@ pub struct MainLayout {
     pub options_area: Rect,
     /// Base commandline is shown as "..." so that extra args fit
     pub commandline_collapsed: bool,
+    /// Sections left without room, in display order
+    pub hidden_sections: Vec<Section>,
 }
 
 impl MainLayout {
@@ -140,14 +151,16 @@ impl MainLayout {
         } else {
             (wrappers_area, None)
         };
-        let (stats_area, levelstat_area) =
-            if with_levelstat && stats_area.width >= STATS_SPLIT_WIDTH + LEVELSTAT_MIN_WIDTH {
-                let [stats, levelstat] =
-                    Layout::horizontal([Length(STATS_SPLIT_WIDTH), Fill(1)]).areas(stats_area);
-                (stats, Some(levelstat))
-            } else {
-                (stats_area, None)
-            };
+        let (stats_area, levelstat_area) = split_stats(stats_area, with_levelstat);
+        let hidden_sections = [
+            (Section::Wrappers, wrappers_area.height == 0),
+            (Section::Demos, with_demos && demos_area.is_none()),
+            (Section::Stats, stats_area.height == 0),
+            (Section::Options, options_area.height == 0),
+        ]
+        .into_iter()
+        .filter_map(|(section, hidden)| hidden.then_some(section))
+        .collect();
 
         Self {
             profiles_area,
@@ -161,6 +174,75 @@ impl MainLayout {
             commandline_area,
             options_area,
             commandline_collapsed,
+            hidden_sections,
         }
+    }
+
+    /// Second page: profiles on the left, `sections` stacked on the right at full height,
+    /// with demos beside wrappers if both fit. Other sections get empty areas.
+    pub fn hidden_page(area: Rect, sections: &[Section], with_levelstat: bool) -> Self {
+        let [profiles_area, details_area] = Layout::horizontal([Fill(1); 2]).areas(area);
+        let has = |section| sections.contains(&section);
+        let demos_beside = has(Section::Wrappers)
+            && has(Section::Demos)
+            && details_area.width >= STATS_SPLIT_WIDTH + DEMOS_MIN_WIDTH;
+        let height = |section, full| match has(section) {
+            true => full,
+            false => 0,
+        };
+        let [
+            wrappers_area,
+            standalone_demos_area,
+            stats_area,
+            options_area,
+            _,
+        ] = Layout::vertical([
+            Length(height(Section::Wrappers, WRAPPERS_HEIGHT)),
+            Length(match demos_beside {
+                true => 0,
+                false => height(Section::Demos, DEMOS_HEIGHT),
+            }),
+            Length(height(Section::Stats, STATS_HEIGHT)),
+            Length(height(Section::Options, OPTIONS_HEIGHT)),
+            Fill(1),
+        ])
+        .areas(details_area);
+        let (wrappers_area, demos_area) = if demos_beside {
+            let [wrappers, demos] =
+                Layout::horizontal([Length(STATS_SPLIT_WIDTH), Fill(1)]).areas(wrappers_area);
+            (wrappers, Some(demos))
+        } else {
+            (
+                wrappers_area,
+                Some(standalone_demos_area).filter(|a| a.height > 0),
+            )
+        };
+        let (stats_area, levelstat_area) = split_stats(stats_area, with_levelstat);
+
+        Self {
+            profiles_area,
+            sourceport_area: Rect::default(),
+            iwad_area: Rect::default(),
+            files_area: Rect::default(),
+            wrappers_area,
+            demos_area,
+            stats_area,
+            levelstat_area,
+            commandline_area: Rect::default(),
+            options_area,
+            commandline_collapsed: false,
+            hidden_sections: Vec::new(),
+        }
+    }
+}
+
+/// Stats with levelstat beside them if both fit.
+fn split_stats(stats_area: Rect, with_levelstat: bool) -> (Rect, Option<Rect>) {
+    if with_levelstat && stats_area.width >= STATS_SPLIT_WIDTH + LEVELSTAT_MIN_WIDTH {
+        let [stats, levelstat] =
+            Layout::horizontal([Length(STATS_SPLIT_WIDTH), Fill(1)]).areas(stats_area);
+        (stats, Some(levelstat))
+    } else {
+        (stats_area, None)
     }
 }
