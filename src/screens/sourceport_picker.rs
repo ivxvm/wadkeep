@@ -66,9 +66,12 @@ pub fn open_sourceport_picker(state: &mut State) {
 }
 
 fn open_sourceport_file_browser(state: &mut State) {
-    let start_path = current_sourceport(state)
-        .or(state.last_sourceport.as_ref())
-        .and_then(|sp| sp.executable_path())
+    // Flatpaks have no path, so the first executable among these
+    let profile_sourceports = collect_profile_sourceports(state);
+    let start_path = (current_sourceport(state).into_iter())
+        .chain(&state.last_sourceport)
+        .chain(profile_sourceports.iter().map(|(sp, _)| sp))
+        .find_map(Sourceport::executable_path)
         .map(String::from);
     cd_to_path_or_home(
         &mut state.file_explorer,
