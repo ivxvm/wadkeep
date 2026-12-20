@@ -1,3 +1,4 @@
+pub mod about_screen;
 pub mod demo_manager;
 pub mod file_browser;
 pub mod file_manager;
@@ -25,4 +26,5 @@ pub enum Screen {
     DemoFolderBrowser,
     Warp,
     ProtonPicker,
+    About,
 }

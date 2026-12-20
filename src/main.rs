@@ -30,8 +30,8 @@ use helpers::*;
 use logging::*;
 use profile::{Profile, ProfileSorting};
 use screens::{
-    Screen, demo_manager::*, file_browser::*, file_manager::*, iwad_picker::*, main_screen::*,
-    proton_picker::*, sourceport_picker::*, warp_screen::*,
+    Screen, about_screen::*, demo_manager::*, file_browser::*, file_manager::*, iwad_picker::*,
+    main_screen::*, proton_picker::*, sourceport_picker::*, warp_screen::*,
 };
 use sourceport::{FlatpakApp, Sourceport};
 use theme::*;
@@ -278,6 +278,7 @@ fn render(state: &State, frame: &mut Frame) {
         },
         Screen::ProtonPicker => render_proton_picker_screen(state, frame),
         Screen::Warp => render_warp_screen(state, frame),
+        Screen::About => render_about_screen(state, frame),
         Screen::SourceportFileBrowser
         | Screen::IwadFileBrowser
         | Screen::ScreenshotFolderBrowser
@@ -295,6 +296,7 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
         Screen::DemoManager => handle_demo_manager_event(&event, &mut state, terminal),
         Screen::ProtonPicker => handle_proton_picker_event(&event, &mut state),
         Screen::Warp => handle_warp_screen_event(event, state, terminal),
+        Screen::About => handle_about_screen_event(event, state),
         Screen::SourceportFileBrowser
         | Screen::IwadFileBrowser
         | Screen::ScreenshotFolderBrowser

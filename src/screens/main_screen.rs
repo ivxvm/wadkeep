@@ -31,6 +31,7 @@ use crate::{
     levelstat::{LevelstatSession, clear_levelstat, read_levelstat},
     profile::{Launch, Profile, ProfileSorting, WarpTo, WrapperMode},
     screens::Screen,
+    screens::about_screen::open_about_screen,
     screens::demo_manager::open_demo_manager,
     screens::iwad_picker::open_iwad_picker,
     screens::main_layout::{MainLayout, SECTION_CHROME},
@@ -655,6 +656,7 @@ pub fn handle_main_screen_event(
                 let mut active_profile = state.profiles.get_mut(state.active_profile_idx);
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
+                    KeyCode::Char('/') => open_about_screen(state),
                     KeyCode::F(1) => state.show_hidden_sections = false,
                     KeyCode::F(2) if state.main_has_hidden_sections.get() => {
                         state.show_hidden_sections = true;
