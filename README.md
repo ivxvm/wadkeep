@@ -1,4 +1,4 @@
-# wadkeep: terminal organizer for mods & episodes
+# wadkeep
 
 `wadkeep` is a terminal-based profile organizer and launcher for Doom engine games (such as Doom, Heretic, Hexen, etc). It provides both TUI and CLI interfaces.
 

@@ -194,7 +194,7 @@ fn style_spec(spec: &str) -> String {
 }
 
 pub fn print_help() {
-    println!("Terminal organizer for mods & episodes");
+    println!("Profile organizer and launcher for Doom engine games");
     println!();
     println!("{}", usage());
     for (heading, rows) in [("Commands:", COMMANDS), ("Options:", OPTIONS)] {
