@@ -232,6 +232,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // "/a" isn't absolute on Windows, which needs a drive prefix
     fn resolve_dir_normalizes_absolute_dirs() {
         assert_eq!(resolve_dir("/a/b/"), Some("/a/b".into()));
         assert_eq!(resolve_dir("/a/b/../"), Some("/a".into()));
