@@ -45,9 +45,9 @@ jobs:
 
       - name: Package tarball
         run: |
-          name="idtome-$VERSION-$TARGET"
+          name="wadkeep-$VERSION-$TARGET"
           mkdir -p "dist/$name"
-          cp "target/$TARGET/release/idtome" LICENSE README.md CHANGELOG.md "dist/$name/"
+          cp "target/$TARGET/release/wadkeep" LICENSE README.md CHANGELOG.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
 
       - name: Package deb

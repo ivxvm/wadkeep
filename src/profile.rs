@@ -80,7 +80,7 @@ pub struct Profile {
     /// Latest first
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub levelstats: Vec<LevelstatSession>,
-    /// Recorded by idtome, oldest first
+    /// Recorded by wadkeep, oldest first
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub personal_demos: Vec<Demo>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

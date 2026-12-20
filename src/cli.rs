@@ -165,7 +165,7 @@ fn usage() -> String {
     format!(
         "{} {}",
         paint(HEADER, "Usage:"),
-        style_spec("idtome [OPTIONS] [COMMAND]")
+        style_spec("wadkeep [OPTIONS] [COMMAND]")
     )
 }
 
@@ -209,7 +209,7 @@ pub fn print_help() {
     println!();
     println!(
         "Without a command, {} opens the TUI.",
-        paint(LITERAL, "idtome")
+        paint(LITERAL, "wadkeep")
     );
 }
 
@@ -218,7 +218,7 @@ pub fn print_usage_error(message: &str) {
     eprintln!();
     eprintln!("{}", usage());
     eprintln!();
-    eprintln!("For more information, try {}.", quote("idtome help"));
+    eprintln!("For more information, try {}.", quote("wadkeep help"));
 }
 
 pub fn print_error(message: &str) {

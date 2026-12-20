@@ -1,13 +1,13 @@
 use log::LevelFilter;
 use std::{fs, path::PathBuf};
 
-/// Environment variable that overrides the log level, e.g. `IDTOME_LOG=debug`.
-const LOG_LEVEL_ENV: &str = "IDTOME_LOG";
+/// Environment variable that overrides the log level, e.g. `WADKEEP_LOG=debug`.
+const LOG_LEVEL_ENV: &str = "WADKEEP_LOG";
 
 pub fn get_log_dir() -> Option<PathBuf> {
     dirs::state_dir()
         .or_else(dirs::data_local_dir)
-        .map(|d| d.join("idtome"))
+        .map(|d| d.join("wadkeep"))
 }
 
 /// Never logs to stdout/stderr, which would corrupt the TUI.
@@ -18,7 +18,7 @@ pub fn init_logging() -> Result<PathBuf, String> {
         .unwrap_or(LevelFilter::Info);
     let log_dir = get_log_dir().ok_or("Couldn't determine log directory")?;
     fs::create_dir_all(&log_dir).map_err(|e| format!("Couldn't create {log_dir:?}: {e}"))?;
-    let log_path = log_dir.join("idtome.log");
+    let log_path = log_dir.join("wadkeep.log");
     let log_file =
         fern::log_file(&log_path).map_err(|e| format!("Couldn't open {log_path:?}: {e}"))?;
     fern::Dispatch::new()

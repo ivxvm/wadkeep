@@ -1,12 +1,12 @@
 [package]
-name = "idtome"
+name = "wadkeep"
 version = "1.0.0"
 description = "Terminal-based profile organizer and launcher for Doom engine games (Doom, Heretic, Hexen, etc.)"
 authors = ["ivxvm <ivxvm@protonmail.com>"]
 license = "GPL-3.0-or-later"
 edition = "2024"
-homepage = "https://github.com/ivxvm/idtome"
-repository = "https://github.com/ivxvm/idtome"
+homepage = "https://github.com/ivxvm/wadkeep"
+repository = "https://github.com/ivxvm/wadkeep"
 
 [package.metadata.deb]
 section = "games"
@@ -17,9 +17,9 @@ Manages profiles of sourceport, IWAD and mod files, with demo recording and play
 playtime stats, level warp and umu-launcher support."""
 depends = "" # static musl binary
 assets = [
-    ["target/release/idtome", "usr/bin/", "755"],
-    ["README.md", "usr/share/doc/idtome/", "644"],
-    ["CHANGELOG.md", "usr/share/doc/idtome/", "644"],
+    ["target/release/wadkeep", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/wadkeep/", "644"],
+    ["CHANGELOG.md", "usr/share/doc/wadkeep/", "644"],
 ]
 
 [dependencies]

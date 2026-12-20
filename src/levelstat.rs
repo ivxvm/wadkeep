@@ -46,7 +46,7 @@ mod tests {
 
     #[test]
     fn reads_trimmed_lines_and_clears() {
-        let dir = std::env::temp_dir().join(format!("idtome-levelstat-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wadkeep-levelstat-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let now = Local::now();
         assert!(read_levelstat(&dir, now).unwrap().is_none());

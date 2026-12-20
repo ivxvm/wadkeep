@@ -6,7 +6,7 @@
 		<name>ivxvm</name>
 	</maintainer>
 	<upstream>
-		<remote-id type="github">ivxvm/idtome</remote-id>
-		<bugs-to>https://github.com/ivxvm/idtome/issues</bugs-to>
+		<remote-id type="github">ivxvm/wadkeep</remote-id>
+		<bugs-to>https://github.com/ivxvm/wadkeep/issues</bugs-to>
 	</upstream>
 </pkgmetadata>

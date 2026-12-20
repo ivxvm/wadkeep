@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn numbers_screenshots_within_a_second() {
-        let dir = std::env::temp_dir().join(format!("idtome-screenshots-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wadkeep-screenshots-{}", std::process::id()));
         let source = dir.join("source");
         let target = dir.join("target");
         fs::create_dir_all(&source).unwrap();

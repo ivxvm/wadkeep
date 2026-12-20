@@ -852,28 +852,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
 
 [[package]]
-name = "idtome"
-version = "1.0.0"
-dependencies = [
- "arboard",
- "chrono",
- "color-eyre",
- "confy",
- "crossterm",
- "crustywad",
- "dirs",
- "educe",
- "fern",
- "log",
- "ratatui",
- "ratatui-explorer",
- "regex",
- "serde",
- "shlex",
- "uuid",
-]
-
-[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2297,6 +2275,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d9b2acfb050df409c972a37d3b8e08cdea3bddb0c09db9d53137e504cfabed0"
 dependencies = [
  "utf8parse",
+]
+
+[[package]]
+name = "wadkeep"
+version = "1.0.0"
+dependencies = [
+ "arboard",
+ "chrono",
+ "color-eyre",
+ "confy",
+ "crossterm",
+ "crustywad",
+ "dirs",
+ "educe",
+ "fern",
+ "log",
+ "ratatui",
+ "ratatui-explorer",
+ "regex",
+ "serde",
+ "shlex",
+ "uuid",
 ]
 
 [[package]]

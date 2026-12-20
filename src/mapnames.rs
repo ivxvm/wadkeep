@@ -560,7 +560,7 @@ mod tests {
 
     #[test]
     fn priority_and_text_blocks() {
-        let dir = std::env::temp_dir().join(format!("idtome-mapnames-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wadkeep-mapnames-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let first = dir.join("first.bex");
         let second = dir.join("second.deh");

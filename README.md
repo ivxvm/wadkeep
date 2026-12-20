@@ -1,6 +1,6 @@
-# idtome: terminal organizer for mods & episodes
+# wadkeep: terminal organizer for mods & episodes
 
-`idtome` is a terminal-based profile organizer and launcher for Doom engine games (such as Doom, Heretic, Hexen, etc). It provides both TUI and CLI interfaces.
+`wadkeep` is a terminal-based profile organizer and launcher for Doom engine games (such as Doom, Heretic, Hexen, etc). It provides both TUI and CLI interfaces.
 
 ## Features
 
@@ -43,10 +43,10 @@ TUI is responsive and adapts to the available space. Below are a few examples of
 
 ## CLI
 
-Without a command, `idtome` opens the TUI. Profiles can also be managed from the command line. Commands taking `[INDEX|NAME]` work on the selected profile when it's left out, or else on the profile with that index in `idtome list`, or whose name contains the specified string (case-insensitive).
+Without a command, `wadkeep` opens the TUI. Profiles can also be managed from the command line. Commands taking `[INDEX|NAME]` work on the selected profile when it's left out, or else on the profile with that index in `wadkeep list`, or whose name contains the specified string (case-insensitive).
 
 ```
-Usage: idtome [OPTIONS] [COMMAND]
+Usage: wadkeep [OPTIONS] [COMMAND]
 
 Commands:
   list                                    List profiles, * marks the selected one

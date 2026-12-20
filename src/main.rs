@@ -40,7 +40,7 @@ use theme::*;
 #[educe(Default)]
 #[serde(default)]
 struct State {
-    /// Persisted so the selection, including one made with `idtome select`, survives restarts
+    /// Persisted so the selection, including one made with `wadkeep select`, survives restarts
     active_profile_idx: usize,
     #[serde(skip)]
     active_file_idx: usize,
@@ -182,13 +182,13 @@ fn main() -> color_eyre::Result<()> {
     }
     // Printed before the TUI starts, so stderr is still safe to use here
     match init_logging() {
-        Ok(_) => info!("Starting idtome v{}", env!("CARGO_PKG_VERSION")),
+        Ok(_) => info!("Starting wadkeep v{}", env!("CARGO_PKG_VERSION")),
         Err(e) => cli::print_warning(&format!("logging disabled: {e}")),
     }
     color_eyre::install()?;
     let config_path = match config_path {
         Some(path) => path,
-        None => confy::get_configuration_file_path("idtome", None)?,
+        None => confy::get_configuration_file_path("wadkeep", None)?,
     };
     info!("Using config {}", config_path.display());
     match command {
@@ -250,7 +250,7 @@ fn app(config_path: &Path) -> std::io::Result<()> {
         handle_event(&crossterm::event::read()?, &mut state, &mut terminal);
         confy::store_path(config_path, &state).unwrap();
         if state.should_exit {
-            info!("Exiting idtome");
+            info!("Exiting wadkeep");
             restore_terminal();
             break Ok(());
         }

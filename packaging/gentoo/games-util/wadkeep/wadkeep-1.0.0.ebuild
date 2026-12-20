@@ -304,9 +304,9 @@ RUST_MIN_VER="1.94.0"
 inherit cargo
 
 DESCRIPTION="Terminal-based profile organizer and launcher for Doom engine games"
-HOMEPAGE="https://github.com/ivxvm/idtome"
+HOMEPAGE="https://github.com/ivxvm/wadkeep"
 SRC_URI="
-	https://github.com/ivxvm/idtome/archive/refs/tags/v${PV}.tar.gz
+	https://github.com/ivxvm/wadkeep/archive/refs/tags/v${PV}.tar.gz
 		-> ${P}.tar.gz
 	${CARGO_CRATE_URIS}
 "

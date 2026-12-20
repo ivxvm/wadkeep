@@ -19,7 +19,7 @@ const DEMO_DATE_FORMAT: &str = "%-d %b %Y, %H-%M-%S";
 static RECORDED_DEMO_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^demo(-\d+)?\.lmp$").unwrap());
 
-/// A demo recorded by idtome.
+/// A demo recorded by wadkeep.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Demo {
     pub path: String,
@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn saves_and_renames() {
-        let dir = std::env::temp_dir().join(format!("idtome-demos-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wadkeep-demos-{}", std::process::id()));
         let work_dir = dir.join("work");
         fs::create_dir_all(&work_dir).unwrap();
         assert!(recorded_demos(&work_dir).is_empty());
