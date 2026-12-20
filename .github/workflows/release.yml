@@ -77,3 +77,7 @@ jobs:
             dist/*.tar.gz
             dist/*.deb
             dist/SHA256SUMS
+
+      # Lets `cargo install --git ... --branch stable` install the latest release
+      - name: Move stable branch to this release
+        run: git push --force origin HEAD:refs/heads/stable

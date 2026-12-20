@@ -4,20 +4,33 @@
 
 ## Features
 
-* Fast and easy profiles management
+* Fast and easy profile management
 * Sourceports can be simple executables or flatpak packages
 * Demo recording and playback, support for adding external demos to profile
 * Transfer screenshots automatically to specified folder, with per-profile subfolder
 * Simple general stats + extended levelstat for supporting sourceports
 * Warp with list of levels and custom level names parsed from input files
 * Customizable commandline to add exotic options when needed (such as `-hhever`)
-* Umu-launcher support with Proton version picker, for windows builds of sourceports
+* Umu-launcher support with Proton version picker, for Windows builds of sourceports
 * Mangohud & prime-run support, either as wrapper executable or env variables
-* Native terminal colors by default + doom, heretic, black & white color themes
+* Native terminal colors by default + Doom, Heretic and Black & White color themes
 
-## Screenshots
+## Installation
 
-TUI is responsive and adapts to the available space. Below are a few examples of how the app looks at different window sizes.
+Each [release](https://github.com/ivxvm/wadkeep/releases) provides an x86_64 Linux binary, which runs on any distribution, and a `deb` package for Debian, Ubuntu and derivatives.
+
+* **Binary:** extract the `tar.gz` and put `wadkeep` somewhere on your `PATH`, e.g. `~/.local/bin`, or just run it directly
+* **Deb package:** `sudo apt install ./wadkeep_<version>-1_amd64.deb`
+
+It's also possible to install from source using Rust 1.94 or newer:
+
+```sh
+cargo install --locked --git https://github.com/ivxvm/wadkeep --branch stable
+```
+
+## TUI
+
+By default, `wadkeep` opens the TUI. All application features are accessible from it. It's responsive and adapts to the available space.
 
 <table>
   <tr>
@@ -44,7 +57,7 @@ TUI is responsive and adapts to the available space. Below are a few examples of
 
 ## CLI
 
-Without a command, `wadkeep` opens the TUI. Profiles can also be managed from the command line. Commands taking `[INDEX|NAME]` work on the selected profile when it's left out, or else on the profile with that index in `wadkeep list`, or whose name contains the specified string (case-insensitive).
+The application can also be used as a CLI. Not all TUI features are implemented yet, but full feature parity is planned.
 
 ```
 Usage: wadkeep [OPTIONS] [COMMAND]
