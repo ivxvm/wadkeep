@@ -13,6 +13,7 @@
 * Customizable commandline to add exotic options when needed (such as `-hhever`)
 * Umu-launcher support with Proton version picker, for windows builds of sourceports
 * Mangohud & prime-run support, either as wrapper executable or env variables
+* Native terminal colors by default + doom, heretic, black & white color themes
 
 ## Screenshots
 

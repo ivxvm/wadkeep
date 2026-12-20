@@ -20,3 +20,4 @@ Initial public release.
 - Customizable commandline for extra sourceport options
 - Umu-launcher support with Proton version picker for Windows builds of sourceports
 - Mangohud and prime-run support, as wrapper executables or env variables
+- Native terminal colors by default + doom, heretic, black & white color themes
