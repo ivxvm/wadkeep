@@ -70,7 +70,11 @@ fn open_sourceport_file_browser(state: &mut State) {
         .or(state.last_sourceport.as_ref())
         .and_then(|sp| sp.executable_path())
         .map(String::from);
-    cd_to_path_or_home(&mut state.file_explorer, start_path);
+    cd_to_path_or_home(
+        &mut state.file_explorer,
+        &mut state.file_explorer_path,
+        start_path,
+    );
     state.active_screen = Screen::SourceportFileBrowser;
 }
 

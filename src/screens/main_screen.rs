@@ -707,6 +707,7 @@ pub fn handle_main_screen_event(
                     KeyCode::Char('d') if k.modifiers.contains(KeyModifiers::ALT) => {
                         cd_to_path_or_home(
                             &mut state.file_explorer,
+                            &mut state.file_explorer_path,
                             Some(state.demo_folder.clone()),
                         );
                         state.active_screen = Screen::DemoFolderBrowser;
@@ -800,6 +801,7 @@ pub fn handle_main_screen_event(
                     KeyCode::Char('s') if k.modifiers.contains(KeyModifiers::ALT) => {
                         cd_to_path_or_home(
                             &mut state.file_explorer,
+                            &mut state.file_explorer_path,
                             Some(state.screenshot_folder.clone()),
                         );
                         state.active_screen = Screen::ScreenshotFolderBrowser;

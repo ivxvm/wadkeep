@@ -66,7 +66,11 @@ fn open_iwad_file_browser(state: &mut State) {
     let start_path = current_iwad(state)
         .or(state.last_iwad_path.as_ref())
         .cloned();
-    cd_to_path_or_home(&mut state.file_explorer, start_path);
+    cd_to_path_or_home(
+        &mut state.file_explorer,
+        &mut state.file_explorer_path,
+        start_path,
+    );
     state.active_screen = Screen::IwadFileBrowser;
 }
 

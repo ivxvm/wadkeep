@@ -17,7 +17,7 @@ use crate::{
     State,
     components::confirmation::{Confirmation, render_confirmation},
     components::file_explorer::{
-        cd_to_path_or_home, handle_file_explorer_event, jump_to_letter, try_open_folder,
+        cd_to_path_or_home, handle_file_explorer_event, path_input_is_valid, try_open_folder,
     },
     components::hints::{render_hints, split_off_hints},
     components::sectioned_list::{ITEM_CHROME, Item, render_sectioned_list},
@@ -255,7 +255,11 @@ fn handle_list_key(k: &KeyEvent, state: &mut State, terminal: &mut DefaultTermin
         KeyCode::Char('a') if !k.modifiers.contains(KeyModifiers::ALT) => {
             let start =
                 (profile.external_demos.last().cloned()).or_else(|| state.last_demo_path.clone());
-            cd_to_path_or_home(&mut state.file_explorer, start);
+            cd_to_path_or_home(
+                &mut state.file_explorer,
+                &mut state.file_explorer_path,
+                start,
+            );
             state.active_demo_manager_screen = DemoManagerScreen::AddDemo;
         }
         KeyCode::Char('e') => match selected {
@@ -265,7 +269,11 @@ fn handle_list_key(k: &KeyEvent, state: &mut State, terminal: &mut DefaultTermin
             }
             Some(DemoRow::External(i)) => {
                 let path = profile.external_demos[i].clone();
-                cd_to_path_or_home(&mut state.file_explorer, Some(path));
+                cd_to_path_or_home(
+                    &mut state.file_explorer,
+                    &mut state.file_explorer_path,
+                    Some(path),
+                );
                 state.active_demo_manager_screen = DemoManagerScreen::ModifyDemo;
             }
             None => {}
@@ -298,14 +306,11 @@ fn delete_demo(profile: &mut Profile, row: DemoRow) {
 
 fn handle_browser_key(event: &Event, k: &KeyEvent, state: &mut State) {
     match k.code {
-        KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
-            jump_to_letter(&mut state.file_explorer, c);
-        }
-        KeyCode::Esc | KeyCode::Char('q') => {
+        KeyCode::Esc => {
             state.active_demo_manager_screen = DemoManagerScreen::Main;
         }
-        KeyCode::Enter => {
-            if try_open_folder(&mut state.file_explorer) {
+        KeyCode::Enter if path_input_is_valid(&state.file_explorer, &state.file_explorer_path) => {
+            if try_open_folder(&mut state.file_explorer, &mut state.file_explorer_path) {
                 return;
             }
             let Some(path) = (state.file_explorer.current()).map(|f| f.path.display().to_string())
@@ -328,6 +333,10 @@ fn handle_browser_key(event: &Event, k: &KeyEvent, state: &mut State) {
             state.last_demo_path = Some(path);
             state.active_demo_manager_screen = DemoManagerScreen::Main;
         }
-        _ => handle_file_explorer_event(&mut state.file_explorer, event),
+        _ => handle_file_explorer_event(
+            &mut state.file_explorer,
+            &mut state.file_explorer_path,
+            event,
+        ),
     }
 }

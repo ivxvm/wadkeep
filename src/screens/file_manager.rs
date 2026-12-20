@@ -11,7 +11,7 @@ use crate::{
     State,
     components::confirmation::{Confirmation, render_confirmation},
     components::file_explorer::{
-        cd_to_path_or_home, handle_file_explorer_event, jump_to_letter, try_open_folder,
+        cd_to_path_or_home, handle_file_explorer_event, path_input_is_valid, try_open_folder,
     },
     components::hints::{render_hints, split_off_hints},
     helpers::{ellipsize_path, wrap_index_offset},
@@ -123,27 +123,32 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                     };
                 }
                 KeyCode::Char('a') => {
-                    cd_to_path_or_home(&mut state.file_explorer, active_file);
+                    cd_to_path_or_home(
+                        &mut state.file_explorer,
+                        &mut state.file_explorer_path,
+                        active_file,
+                    );
                     state.active_file_manager_screen = FileManagerScreen::AddFile;
                 }
                 KeyCode::Char('x') if !active_profile.files.is_empty() => {
                     state.pending_confirmation = Some(Confirmation::Delete);
                 }
                 KeyCode::Char('e') if !active_profile.files.is_empty() => {
-                    cd_to_path_or_home(&mut state.file_explorer, active_file);
+                    cd_to_path_or_home(
+                        &mut state.file_explorer,
+                        &mut state.file_explorer_path,
+                        active_file,
+                    );
                     state.active_file_manager_screen = FileManagerScreen::ModifyFile
                 }
                 _ => {}
             },
             FileManagerScreen::AddFile => match k.code {
-                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
-                    jump_to_letter(&mut state.file_explorer, c);
-                }
-                KeyCode::Esc | KeyCode::Char('q') => {
-                    state.active_file_manager_screen = FileManagerScreen::Main
-                }
-                KeyCode::Enter => {
-                    if !try_open_folder(&mut state.file_explorer)
+                KeyCode::Esc => state.active_file_manager_screen = FileManagerScreen::Main,
+                KeyCode::Enter
+                    if path_input_is_valid(&state.file_explorer, &state.file_explorer_path) =>
+                {
+                    if !try_open_folder(&mut state.file_explorer, &mut state.file_explorer_path)
                         && let Some(path) = path
                     {
                         active_profile.files.push(path.clone());
@@ -153,17 +158,18 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                         state.active_file_manager_screen = FileManagerScreen::Main;
                     }
                 }
-                _ => handle_file_explorer_event(&mut state.file_explorer, event),
+                _ => handle_file_explorer_event(
+                    &mut state.file_explorer,
+                    &mut state.file_explorer_path,
+                    event,
+                ),
             },
             FileManagerScreen::ModifyFile => match k.code {
-                KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
-                    jump_to_letter(&mut state.file_explorer, c);
-                }
-                KeyCode::Esc | KeyCode::Char('q') => {
-                    state.active_file_manager_screen = FileManagerScreen::Main
-                }
-                KeyCode::Enter => {
-                    if !try_open_folder(&mut state.file_explorer)
+                KeyCode::Esc => state.active_file_manager_screen = FileManagerScreen::Main,
+                KeyCode::Enter
+                    if path_input_is_valid(&state.file_explorer, &state.file_explorer_path) =>
+                {
+                    if !try_open_folder(&mut state.file_explorer, &mut state.file_explorer_path)
                         && let Some(path) = path
                     {
                         active_profile.files[state.active_file_idx] = path.clone();
@@ -172,7 +178,11 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                         state.active_file_manager_screen = FileManagerScreen::Main;
                     }
                 }
-                _ => handle_file_explorer_event(&mut state.file_explorer, event),
+                _ => handle_file_explorer_event(
+                    &mut state.file_explorer,
+                    &mut state.file_explorer_path,
+                    event,
+                ),
             },
         },
         _ => {}

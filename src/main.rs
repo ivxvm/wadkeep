@@ -1,6 +1,6 @@
 use arboard::Clipboard;
 use chrono::prelude::*;
-use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEventKind};
 use educe::Educe;
 use log::{info, warn};
 use ratatui::{DefaultTerminal, Frame};
@@ -110,6 +110,9 @@ struct State {
     #[serde(skip)]
     #[educe(Default(expression = new_file_explorer()))]
     file_explorer: FileExplorer,
+    /// Path input above the file explorer, kept in sync with its selection
+    #[serde(skip)]
+    file_explorer_path: String,
     #[serde(skip)]
     clipboard: Option<Clipboard>, // created on first copy
     #[serde(skip)]
@@ -300,26 +303,28 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                 && k.kind == KeyEventKind::Press
             {
                 match k.code {
-                    KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) => {
-                        jump_to_letter(&mut state.file_explorer, c);
-                    }
-                    KeyCode::Esc | KeyCode::Char('q') => {
+                    KeyCode::Esc => {
                         state.active_screen = match state.active_screen {
                             Screen::SourceportFileBrowser => Screen::SourceportPicker,
                             Screen::IwadFileBrowser => iwad_file_browser_back_screen(state),
                             _ => Screen::Main,
                         };
                     }
-                    KeyCode::Char('c') if is_folder_browser(&state.active_screen) => {
+                    KeyCode::Delete if is_folder_browser(&state.active_screen) => {
                         match state.active_screen {
                             Screen::ScreenshotFolderBrowser => state.screenshot_folder.clear(),
                             _ => state.demo_folder.clear(),
                         }
                         state.active_screen = Screen::Main;
                     }
-                    KeyCode::Enter => {
+                    KeyCode::Enter
+                        if path_input_is_valid(&state.file_explorer, &state.file_explorer_path) =>
+                    {
                         if (is_folder_browser(&state.active_screen)
-                            || !try_open_folder(&mut state.file_explorer))
+                            || !try_open_folder(
+                                &mut state.file_explorer,
+                                &mut state.file_explorer_path,
+                            ))
                             && let Some(path) = state
                                 .file_explorer
                                 .current()
@@ -349,7 +354,11 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                         }
                     }
                     _ => {
-                        handle_file_explorer_event(&mut state.file_explorer, event);
+                        handle_file_explorer_event(
+                            &mut state.file_explorer,
+                            &mut state.file_explorer_path,
+                            event,
+                        );
                     }
                 }
             }
