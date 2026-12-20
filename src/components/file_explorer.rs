@@ -84,13 +84,27 @@ pub fn handle_file_explorer_event(
                 return;
             }
             let old_cwd = file_explorer.cwd().clone();
+            let old_selection = file_explorer.current().map(|f| f.path.clone());
             file_explorer.handle(input).unwrap();
+            let cwd_changed = *file_explorer.cwd() != old_cwd;
+            // The explorer resets the selection on these, so restore it where it makes sense
+            let reselect = match input {
+                Input::Left if cwd_changed => Some(old_cwd.clone()),
+                Input::ToggleShowHidden | Input::ToggleShowParent => old_selection,
+                _ => None,
+            };
+            let reselected = reselect
+                .and_then(|path| file_explorer.files().iter().position(|f| f.path == path));
+            if let Some(idx) = reselected {
+                file_explorer.set_selected_idx(idx);
+            }
             // Left at the root changes nothing but still shouldn't show the selection
-            let shows_dir = *file_explorer.cwd() != old_cwd
-                || matches!(
-                    input,
-                    Input::Left | Input::ToggleShowHidden | Input::ToggleShowParent
-                );
+            let shows_dir = reselected.is_none()
+                && (cwd_changed
+                    || matches!(
+                        input,
+                        Input::Left | Input::ToggleShowHidden | Input::ToggleShowParent
+                    ));
             *path_input = if shows_dir {
                 with_trailing_slash(file_explorer.cwd())
             } else {
