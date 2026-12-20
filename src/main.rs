@@ -258,6 +258,8 @@ fn app(config_path: &Path) -> std::io::Result<()> {
 }
 
 fn render(state: &State, frame: &mut Frame) {
+    let area = frame.area();
+    frame.buffer_mut().set_style(area, state.theme.base);
     match state.active_screen {
         Screen::Main => render_main_screen(state, frame),
         Screen::SourceportPicker => render_sourceport_picker_screen(state, frame),

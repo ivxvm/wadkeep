@@ -13,7 +13,8 @@ use crate::theme::Theme;
 pub fn hint_spans<'a>(theme: &Theme, key: &str, label: &str) -> [Span<'a>; 2] {
     [
         format!(" {key}: ").bg(theme.hint_bg).fg(theme.hotkey_fg),
-        format!("{label} ").bg(theme.hint_bg),
+        // `base` fg, else a label on a block border takes the border's color
+        Span::styled(format!("{label} "), theme.base.bg(theme.hint_bg)),
     ]
 }
 
