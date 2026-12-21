@@ -85,6 +85,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         MainLayout::build(
             area,
             active_profile_files.len(),
+            state.profiles.len(),
             has_demos,
             has_levelstat,
             |width, collapsed| {
