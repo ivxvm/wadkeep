@@ -175,6 +175,55 @@ impl Sourceport {
         .to_lowercase()
     }
 
+    /// The port's setup tool, `<binary>-setup` beside its binary, as Chocolate and Crispy
+    /// ports ship for each game. Checked on every render, so it only looks at files.
+    pub fn setup(&self) -> Option<Sourceport> {
+        // Their setup tools only start or join netgames, all settings are in-game
+        const NETGAME_ONLY_SETUP_PORTS: [&str; 2] = ["woof", "nugget-doom"];
+        let name = self.port_name();
+        if NETGAME_ONLY_SETUP_PORTS
+            .iter()
+            .any(|port| name.contains(port))
+        {
+            return None;
+        }
+        match self {
+            Sourceport::Executable(path) => {
+                let path = Path::new(path);
+                let stem = path.file_stem()?.to_string_lossy();
+                let setup_name = match path.extension() {
+                    Some(ext) => format!("{stem}-setup.{}", ext.to_string_lossy()),
+                    None => format!("{stem}-setup"),
+                };
+                let setup = path.with_file_name(setup_name);
+                setup
+                    .is_file()
+                    .then(|| Sourceport::Executable(setup.display().to_string()))
+            }
+            Sourceport::Flatpak {
+                flatpak,
+                name,
+                command,
+            } => {
+                let app_dir = flatpak_app_dir(flatpak)?.join("current/active");
+                let command = match command {
+                    Some(command) => command.clone(),
+                    None => flatpak_default_command(&app_dir)?,
+                };
+                let setup = format!("{command}-setup");
+                app_dir
+                    .join("files/bin")
+                    .join(&setup)
+                    .is_file()
+                    .then(|| Sourceport::Flatpak {
+                        flatpak: flatpak.clone(),
+                        name: name.clone(),
+                        command: Some(setup),
+                    })
+            }
+        }
+    }
+
     pub fn executable_path(&self) -> Option<&str> {
         match self {
             Sourceport::Executable(path) => Some(path),
@@ -283,14 +332,29 @@ impl FlatpakApp {
 
 /// Checks install dirs directly rather than spawning `flatpak`, as this runs on every render.
 fn is_flatpak_installed(id: &str) -> bool {
+    flatpak_app_dir(id).is_some()
+}
+
+/// The app's install dir, per-user first, as `flatpak run` prefers it.
+fn flatpak_app_dir(id: &str) -> Option<PathBuf> {
     let user_dir = dirs::data_dir().map(|d| d.join("flatpak/app"));
-    [
-        Some(Path::new("/var/lib/flatpak/app").to_path_buf()),
-        user_dir,
-    ]
-    .into_iter()
-    .flatten()
-    .any(|dir| dir.join(id).is_dir())
+    [user_dir, Some(PathBuf::from("/var/lib/flatpak/app"))]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join(id))
+        .find(|dir| dir.is_dir())
+}
+
+/// `command=` of the deployed app's metadata, what `flatpak run` starts by default.
+fn flatpak_default_command(deploy_dir: &Path) -> Option<String> {
+    let metadata = std::fs::read_to_string(deploy_dir.join("metadata")).ok()?;
+    metadata
+        .lines()
+        .skip_while(|line| line.trim() != "[Application]")
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .find_map(|line| line.strip_prefix("command="))
+        .map(|command| command.trim().to_string())
 }
 
 pub fn find_installed_flatpak_apps() -> Vec<FlatpakApp> {
@@ -452,6 +516,55 @@ mod tests {
         );
         assert!(!flatpak("org.zdoom.UZDoom", None).supports_demos());
         assert!(!flatpak("net.odamex.Odamex", None).supports_demos());
+    }
+
+    #[test]
+    fn setup_beside_executable() {
+        let dir = std::env::temp_dir().join(format!("wadkeep-setup-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = [
+            "crispy-heretic",
+            "crispy-heretic-setup",
+            "crispy-hexen.exe",
+            "crispy-hexen-setup.exe",
+            "woof",
+            "woof-setup",
+            "nugget-doom.exe",
+            "nugget-doom-setup.exe",
+        ];
+        for file in files {
+            std::fs::write(dir.join(file), "").unwrap();
+        }
+        let exe = |name: &str| Sourceport::Executable(dir.join(name).display().to_string());
+        assert_eq!(
+            exe("crispy-heretic").setup(),
+            Some(exe("crispy-heretic-setup"))
+        );
+        assert_eq!(
+            exe("crispy-hexen.exe").setup(),
+            Some(exe("crispy-hexen-setup.exe"))
+        );
+        assert_eq!(exe("woof").setup(), None);
+        assert_eq!(exe("nugget-doom.exe").setup(), None);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn flatpak_metadata_command() {
+        let dir = std::env::temp_dir().join(format!("wadkeep-meta-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("metadata"),
+            "[Application]\nname=a.b\ncommand=crispy-doom\n\n[Context]\ncommand=no\n",
+        )
+        .unwrap();
+        assert_eq!(
+            flatpak_default_command(&dir).as_deref(),
+            Some("crispy-doom")
+        );
+        std::fs::write(dir.join("metadata"), "[Context]\ncommand=no\n").unwrap();
+        assert_eq!(flatpak_default_command(&dir), None);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

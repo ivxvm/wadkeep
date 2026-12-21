@@ -468,7 +468,12 @@ fn main_hints(state: &State, with_screens: bool) -> Vec<Vec<(&'static str, &'sta
         hints.push(vec![("A", "Add")]);
     } else {
         hints.push(vec![("Enter", "Run"), ("Space", "Rename")]);
-        hints.push(vec![("W", "Warp")]);
+        let active_profile = state.profiles.get(state.active_profile_idx);
+        if active_profile.is_some_and(Profile::has_setup) {
+            hints.push(vec![("W", "Warp"), ("S", "Setup")]);
+        } else {
+            hints.push(vec![("W", "Warp")]);
+        }
         hints.push(vec![("A", "Add"), ("X", "Delete")]);
     }
     hints.push(vec![("/", "About"), ("Esc, Q", "Quit")]);
@@ -671,6 +676,12 @@ pub fn handle_main_screen_event(
                         state.active_profile_idx = state.profiles.len() - 1;
                     }
                     KeyCode::Char('w') if profiles_count > 0 => open_warp_screen(state),
+                    KeyCode::Char('s')
+                        if !k.modifiers.contains(KeyModifiers::ALT)
+                            && active_profile.as_deref().is_some_and(Profile::has_setup) =>
+                    {
+                        run_active_profile_setup(state, terminal);
+                    }
                     KeyCode::Char('x') if profiles_count > 0 => {
                         state.pending_confirmation = Some(Confirmation::Delete);
                     }
@@ -809,6 +820,47 @@ pub fn run_active_profile(state: &mut State, terminal: &mut DefaultTerminal, run
         error!("{e}");
     }
     *terminal = init_terminal();
+}
+
+fn run_active_profile_setup(state: &mut State, terminal: &mut DefaultTerminal) {
+    restore_terminal();
+    if let Err(e) = run_profile_setup(state, state.active_profile_idx) {
+        error!("{e}");
+    }
+    *terminal = init_terminal();
+}
+
+/// Runs the profile's sourceport setup tool. Expects the terminal free for it.
+fn run_profile_setup(state: &State, idx: usize) -> Result<(), String> {
+    let Some(profile) = state.profiles.get(idx) else {
+        return Err("no profile selected".into());
+    };
+    let Some(mut cmd) = profile.build_setup_cmd(&state.profiles_dir) else {
+        return Err(format!(
+            "sourceport of profile `{}` has no setup tool",
+            profile.display_title()
+        ));
+    };
+    if profile.ignores_protonpath() {
+        warn!("{IGNORED_PROTON_WARNING}");
+    }
+    info!(
+        "Running setup of profile \"{}\": {:?}",
+        profile.display_title(),
+        cmd
+    );
+    let work_dir = profile.work_dir(&state.profiles_dir);
+    if let Err(e) = fs::create_dir_all(&work_dir) {
+        warn!("Failed to create {work_dir:?}: {e}");
+    }
+    let status = cmd
+        .spawn()
+        .and_then(|mut child| child.wait())
+        .map_err(|e| format!("failed to run {:?}: {e}", cmd.get_program()))?;
+    if !status.success() {
+        warn!("Setup exited with {status}");
+    }
+    Ok(())
 }
 
 pub const IGNORED_PROTON_WARNING: &str =

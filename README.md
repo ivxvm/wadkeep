@@ -10,6 +10,7 @@
 * Transfer screenshots automatically to specified folder, with per-profile subfolder
 * Simple general stats + extended levelstat for supporting sourceports
 * Warp with list of levels and custom level names parsed from input files
+* Launching the setup tool of sourceports that ship one, such as Chocolate and Crispy
 * Customizable commandline to add exotic options when needed (such as `-hhever`)
 * Umu-launcher support with Proton version picker, for Windows builds of sourceports
 * Mangohud & prime-run support, either as wrapper executable or env variables

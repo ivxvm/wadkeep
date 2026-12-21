@@ -189,12 +189,7 @@ impl Profile {
         if include_extra {
             cmd.args(extra_args);
         }
-        if let Some(protonpath) = self.launch_protonpath() {
-            cmd.env("PROTONPATH", protonpath);
-            // umu defaults (5s timeout, 3 retries per request) stall launch for a long time when offline
-            cmd.env("UMU_HTTP_TIMEOUT", "2");
-            cmd.env("UMU_HTTP_RETRIES", "1");
-        }
+        self.set_proton_env(&mut cmd);
         if self.mangohud_mode == Some(WrapperMode::Env) {
             cmd.env("MANGOHUD", "1");
         }
@@ -204,6 +199,36 @@ impl Profile {
                 .env("__VK_LAYER_NV_optimus", "NVIDIA_only");
         }
         Some(cmd)
+    }
+
+    /// Runs the port's setup tool, if it has one, in the same cwd and Proton prefix as the game,
+    /// so that ports keeping their config there pick up what it saves.
+    pub fn build_setup_cmd(&self, profiles_dir: &Path) -> Option<Command> {
+        let setup = self.sourceport.as_ref()?.setup()?;
+        let work_dir = self.work_dir(profiles_dir);
+        let mut argv: Vec<String> = Vec::new();
+        if self.launch_protonpath().is_some() {
+            argv.push("umu-run".into());
+        }
+        argv.extend(setup.argv(&work_dir, []));
+        let mut cmd = Command::new(&argv[0]);
+        cmd.current_dir(work_dir);
+        cmd.args(&argv[1..]);
+        self.set_proton_env(&mut cmd);
+        Some(cmd)
+    }
+
+    pub fn has_setup(&self) -> bool {
+        (self.sourceport.as_ref()).is_some_and(|sp| sp.setup().is_some())
+    }
+
+    fn set_proton_env(&self, cmd: &mut Command) {
+        if let Some(protonpath) = self.launch_protonpath() {
+            cmd.env("PROTONPATH", protonpath);
+            // umu defaults (5s timeout, 3 retries per request) stall launch for a long time when offline
+            cmd.env("UMU_HTTP_TIMEOUT", "2");
+            cmd.env("UMU_HTTP_RETRIES", "1");
+        }
     }
 
     /// Proton is never used for a flatpak, which umu-run can't start.
