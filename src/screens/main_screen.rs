@@ -124,12 +124,12 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let page_count = state.profiles.len().div_ceil(page_size);
     let page_start = state.active_profile_idx / page_size * page_size;
 
-    let profiles_title = if page_count > 1 {
-        format!(" Profile [{}/{}] ", page_start / page_size + 1, page_count)
-    } else {
-        " Profile ".to_string()
-    };
-    let profiles_block = profiles_block.title(profiles_title.set_style(state.theme.block_header));
+    let mut profiles_block = profiles_block.title(" Profile ".set_style(state.theme.block_header));
+    if page_count > 1 {
+        let page = format!(" {}/{page_count} ", page_start / page_size + 1);
+        profiles_block = profiles_block
+            .title(Line::from(page.set_style(state.theme.block_header)).right_aligned());
+    }
     const HIGHLIGHT_SYMBOL: &str = "> ";
     let page_profiles = state
         .profiles
