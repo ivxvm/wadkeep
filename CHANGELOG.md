@@ -5,11 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-21
 
 ### Added
 
 - Setup (S) runs the sourceport's setup tool, such as `crispy-heretic-setup`, for executables and flatpaks, through umu-run if configured
+- Levelstat screen (L) listing all sessions
+- Demo screen lists each personal demo's levelstat below it
+
+### Changed
+
+- Every levelstat session is kept, including runs with no completed levels
+- Main page sections stack vertically, and those that don't fit move to the F2 page
+- External demos are listed and counted on the main page
+- Demo names get an attempt number only when a session recorded several demos
+- Left in the file browser selects the folder it came from, and toggling hidden files keeps the selection
+- About screen draws faster, as it uses block characters instead of braille
+
+### Removed
+
+- S toggle between stats and levelstat, now both shown
+- Left/Right and H/L profile paging
+
+### Fixed
+
+- Panic on very short terminals
 
 ## [1.0.0] - 2026-12-19
 

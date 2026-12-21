@@ -18,12 +18,7 @@
 
 ## Installation
 
-Each [release](https://github.com/ivxvm/wadkeep/releases) provides an x86_64 Linux binary, which runs on any distribution, and a `deb` package for Debian, Ubuntu and derivatives.
-
-* **Binary:** extract the `tar.gz` and put `wadkeep` somewhere on your `PATH`, e.g. `~/.local/bin`, or just run it directly
-* **Deb package:** `sudo apt install ./wadkeep_<version>-1_amd64.deb`
-
-It's also possible to install from source using Rust 1.94 or newer:
+Each [release](https://github.com/ivxvm/wadkeep/releases) provides an x86_64 Linux binary, which runs on any distribution, and a `deb` package for Debian, Ubuntu and derivatives. It's also possible to install from source using Rust 1.94 or newer:
 
 ```sh
 cargo install --locked --git https://github.com/ivxvm/wadkeep --branch stable
@@ -31,30 +26,9 @@ cargo install --locked --git https://github.com/ivxvm/wadkeep --branch stable
 
 ## TUI
 
-By default, `wadkeep` opens the TUI. All application features are accessible from it. It's responsive and adapts to the available space.
+By default, `wadkeep` opens the TUI. All application features are accessible from it. It's responsive and adapts to the available space. In the screenshot below, the left window shows the full layout and the top-right one a more compact layout for limited space; the app scales down even further than that. The bottom-right window is just the cool graphics from the About screen.
 
-<table>
-  <tr>
-    <td rowspan="2" align="center">
-      <a href="assets/large.jpg"><img src="assets/large.jpg" width="480"></a><br>
-      <sub>Full layout</sub>
-    </td>
-    <td colspan="2" align="center">
-      <a href="assets/medium.jpg"><img src="assets/medium.jpg" width="300"></a><br>
-      <sub>Compact layout</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <a href="assets/small_a.jpg"><img src="assets/small_a.jpg" width="145"></a><br>
-      <sub>Small layout, screen 1</sub>
-    </td>
-    <td align="center">
-      <a href="assets/small_b.jpg"><img src="assets/small_b.jpg" width="145"></a><br>
-      <sub>Small layout, screen 2</sub>
-    </td>
-  </tr>
-</table>
+![wadkeep TUI](assets/tui.png)
 
 ## CLI
 
