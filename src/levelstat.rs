@@ -40,6 +40,22 @@ pub fn read_levelstat(
     Ok((!lines.is_empty()).then_some(LevelstatSession { started_at, lines }))
 }
 
+/// How many sessions from the latest fit whole in `height` rows, each a date header over
+/// its lines. A latest one too tall to fit counts too, as it is shown cut.
+pub fn fitting_sessions(sessions: &[LevelstatSession], height: usize) -> usize {
+    if height == 0 {
+        return 0;
+    }
+    let mut rows = 0;
+    let fitting = (sessions.iter())
+        .take_while(|s| {
+            rows += 1 + s.lines.len();
+            rows <= height
+        })
+        .count();
+    fitting.max(1).min(sessions.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,5 +84,20 @@ mod tests {
         clear_levelstat(&dir).unwrap();
         assert!(read_levelstat(&dir, now).unwrap().is_none());
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn fits_whole_sessions_from_the_latest() {
+        let session = |lines: usize| LevelstatSession {
+            started_at: Local::now(),
+            lines: vec![String::new(); lines],
+        };
+        let sessions = [session(2), session(0), session(5)];
+        assert_eq!(fitting_sessions(&sessions, 3), 1);
+        assert_eq!(fitting_sessions(&sessions, 8), 2);
+        assert_eq!(fitting_sessions(&sessions, 10), 3);
+        assert_eq!(fitting_sessions(&sessions, 1), 1);
+        assert_eq!(fitting_sessions(&sessions, 0), 0);
+        assert_eq!(fitting_sessions(&[], 4), 0);
     }
 }

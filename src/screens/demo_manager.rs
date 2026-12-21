@@ -72,15 +72,16 @@ fn demos_count(profile: &Profile) -> usize {
     profile.personal_demos.len() + profile.external_demos.len()
 }
 
-/// Opens with a demo of the selected levelstat session selected, if there is one.
+/// Opens with a demo of the shown levelstat sessions selected, if there is one.
 pub fn open_demo_manager(state: &mut State) {
     let Some(profile) = state.profiles.get(state.active_profile_idx) else {
         return;
     };
-    // Personal demos are listed newest first, so this is the session's last attempt
+    let sessions = 0..state.levelstat_shown_sessions.get();
+    // Personal demos are listed newest first, so this is the latest one
     state.active_demo_idx = (profile.personal_demos.iter().rev())
         .position(|d| {
-            profile.supports_levelstat() && profile.is_levelstat_demo(state.levelstat_offset, d)
+            profile.supports_levelstat() && profile.is_levelstat_demo(sessions.clone(), d)
         })
         .unwrap_or(0);
     state.active_demo_manager_screen = DemoManagerScreen::Main;
@@ -296,7 +297,6 @@ fn delete_demo(profile: &mut Profile, row: DemoRow) {
             }
             info!("Deleted demo {:?}", demo.path);
             profile.personal_demos.remove(i);
-            profile.prune_levelstats();
         }
         DemoRow::External(i) => {
             profile.external_demos.remove(i);

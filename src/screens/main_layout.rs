@@ -8,23 +8,20 @@ const OPTIONS_HEIGHT: u16 = 4 + SECTION_CHROME;
 const WRAPPERS_HEIGHT: u16 = 3 + SECTION_CHROME;
 const DEMOS_HEIGHT: u16 = 3 + SECTION_CHROME;
 const STATS_HEIGHT: u16 = 5 + SECTION_CHROME;
-// Fits "Last played: 06 Aug 2026, 12:32"; wrappers get it too, so the columns line up
-const STATS_SPLIT_WIDTH: u16 = 31 + SECTION_CHROME;
-// Fits a default demo name, e.g. "2026_12_18_14_03_22"
-const DEMOS_MIN_WIDTH: u16 = 19 + SECTION_CHROME;
-// Fits a typical levelstat line, e.g. "MAP01 -  0:32.11 ( 0:32)  K: 20/20   I:  5/9   S: 1/2"
-const LEVELSTAT_MIN_WIDTH: u16 = 54 + SECTION_CHROME;
 // One content line; with less room a shrinkable section is hidden
 const SHRUNK_MIN_HEIGHT: u16 = 1 + SECTION_CHROME;
+// With less room, levelstat is hidden
+const LEVELSTAT_MIN_HEIGHT: u16 = 2 + SECTION_CHROME;
 // Below this, the base commandline collapses to make room for profiles
 const MIN_PROFILE_ROWS: u16 = 5;
 
 /// A section that can be hidden from the main page for lack of room
 #[derive(Clone, Copy, PartialEq)]
 pub enum Section {
-    Wrappers,
-    Demos,
     Stats,
+    Levelstat,
+    Demos,
+    Wrappers,
     Options,
 }
 
@@ -34,18 +31,16 @@ pub struct MainLayout {
     pub iwad_area: Rect,
     pub files_area: Rect,
     pub wrappers_area: Rect,
-    /// Above wrappers, or beside them if both fit but not stacked; `None` without demos,
-    /// or without room for them
+    /// `None` without demos, or without room for them
     pub demos_area: Option<Rect>,
     pub stats_area: Rect,
-    /// Below stats, or beside them if both fit, else they share `stats_area`;
-    /// `None` without levelstat too
+    /// `None` without levelstat, or without room for it
     pub levelstat_area: Option<Rect>,
     pub commandline_area: Rect,
     pub options_area: Rect,
     /// Base commandline is shown as "..." so that extra args fit
     pub commandline_collapsed: bool,
-    /// Sections left without room, in display order
+    /// Sections left without room
     pub hidden_sections: Vec<Section>,
 }
 
@@ -56,12 +51,12 @@ impl MainLayout {
     /// room, a shorter commandline grows to line up with demos stacked above wrappers.
     /// `commandline_height` gives the commandline section's height (chrome included) at a
     /// width, collapsed or not.
-    /// Sourceport, IWAD and files always get their full height, wrappers sit at the bottom.
-    /// With room for everything, stats, levelstat and demos are stacked above wrappers,
-    /// sharing the spare height evenly. Otherwise levelstat goes beside stats or shares
-    /// their area, and demos go beside wrappers if both fit; demos left above wrappers shrink
-    /// or hide first, then stats, then wrappers. Demos above wrappers, or stats without
-    /// levelstat and demos, grow to the commandline height if files leave room.
+    /// Sourceport, IWAD and files always get their full height; stats, levelstat, demos and
+    /// wrappers are stacked below them, wrappers at the bottom. Levelstat is hidden first,
+    /// below `LEVELSTAT_MIN_HEIGHT`, then demos shrink or hide, then stats, then wrappers.
+    /// Levelstat and demos split the spare height evenly, demos keeping their full height;
+    /// without levelstat, demos, or stats without both, grow to the commandline height if
+    /// files leave room.
     pub fn build(
         area: Rect,
         files_count: usize,
@@ -93,16 +88,6 @@ impl MainLayout {
 
         let files_height = u16::max(files_count as u16 + SECTION_CHROME, 5);
         let spare_height = details_area.height.saturating_sub(5 + 5 + files_height);
-        let demos_full_height = match with_demos {
-            true => DEMOS_HEIGHT,
-            false => 0,
-        };
-        let levelstat_stacked = with_levelstat
-            && spare_height >= STATS_HEIGHT * 2 + demos_full_height + WRAPPERS_HEIGHT;
-        let demos_beside = with_demos
-            && !levelstat_stacked
-            && spare_height < STATS_HEIGHT + DEMOS_HEIGHT + WRAPPERS_HEIGHT
-            && details_area.width >= STATS_SPLIT_WIDTH + DEMOS_MIN_WIDTH;
         // Height for a section that shrinks to its first lines, or hides below one line
         let shrunk = |available: u16, full: u16| match available {
             h if h >= SHRUNK_MIN_HEIGHT => h.min(full),
@@ -110,43 +95,47 @@ impl MainLayout {
         };
         let wrappers_height = shrunk(spare_height, WRAPPERS_HEIGHT);
         let stats_height = shrunk(spare_height - wrappers_height, STATS_HEIGHT);
-        let demos_height = match with_demos && !demos_beside {
+        let demos_height = match with_demos {
             true => shrunk(spare_height - wrappers_height - stats_height, DEMOS_HEIGHT),
             false => 0,
         };
-        let levelstat_min_height = match levelstat_stacked {
-            true => STATS_HEIGHT,
+        let levelstat_room = spare_height - wrappers_height - stats_height - demos_height;
+        let levelstat_requested = with_levelstat;
+        let with_levelstat = with_levelstat && levelstat_room >= LEVELSTAT_MIN_HEIGHT;
+        let levelstat_min_height = match with_levelstat {
+            true => LEVELSTAT_MIN_HEIGHT,
             false => 0,
         };
-        let leftover_height = spare_height
-            .saturating_sub(wrappers_height + stats_height + demos_height + levelstat_min_height);
         // Wrappers line up with options when there's room
-        let wrappers_height = match leftover_height >= OPTIONS_HEIGHT - WRAPPERS_HEIGHT {
+        let wrappers_height = match wrappers_height == WRAPPERS_HEIGHT
+            && levelstat_room - levelstat_min_height >= OPTIONS_HEIGHT - WRAPPERS_HEIGHT
+        {
             true => OPTIONS_HEIGHT,
             false => wrappers_height,
         };
+        let rest_height = spare_height - wrappers_height - stats_height;
         // Alone above wrappers, stats line up with the commandline when files leave room
         let stats_height = match !with_levelstat
             && !with_demos
-            && spare_height - wrappers_height >= commandline_area.height
+            && rest_height + stats_height >= commandline_area.height
         {
             true => stats_height.max(commandline_area.height),
             false => stats_height,
         };
-        // Stacked levelstat and demos split the rest evenly, demos growing first to catch up
-        let (files_constraint, levelstat_constraint, demos_height) = match levelstat_stacked {
+        let (files_constraint, levelstat_constraint, demos_height) = match with_levelstat {
+            // Demos keep their full height, the rest is split evenly
             true => {
-                let shared_height = spare_height - wrappers_height - stats_height;
-                let demos_height = match with_demos {
-                    true => shared_height - STATS_HEIGHT.max(shared_height.div_ceil(2)),
+                let demos_height = match demos_height > 0 {
+                    true => (rest_height / 2)
+                        .max(DEMOS_HEIGHT)
+                        .min(rest_height - LEVELSTAT_MIN_HEIGHT),
                     false => 0,
                 };
                 (Length(files_height), Fill(1), demos_height)
             }
+            // Demos line up with the commandline when files leave room
             false => {
-                // Demos above wrappers line up with the commandline when files leave room
-                let demos_height = match demos_height > 0
-                    && spare_height - wrappers_height - stats_height >= commandline_area.height
+                let demos_height = match demos_height > 0 && rest_height >= commandline_area.height
                 {
                     true => demos_height.max(commandline_area.height),
                     false => demos_height,
@@ -159,8 +148,8 @@ impl MainLayout {
             iwad_area,
             files_area,
             stats_area,
-            stacked_levelstat_area,
-            standalone_demos_area,
+            levelstat_area,
+            demos_area,
             wrappers_area,
         ] = Layout::vertical([
             Length(5),
@@ -172,24 +161,10 @@ impl MainLayout {
             Length(wrappers_height),
         ])
         .areas(details_area);
-        let (wrappers_area, demos_area) = match demos_beside {
-            true => {
-                let [wrappers, demos] =
-                    Layout::horizontal([Length(STATS_SPLIT_WIDTH), Fill(1)]).areas(wrappers_area);
-                (wrappers, Some(demos).filter(|a| a.height > 0))
-            }
-            false => (
-                wrappers_area,
-                Some(standalone_demos_area).filter(|a| with_demos && a.height > 0),
-            ),
-        };
-        let (stats_area, levelstat_area) = match levelstat_stacked {
-            true => (stats_area, Some(stacked_levelstat_area)),
-            false => split_stats(stats_area, with_levelstat),
-        };
+        let demos_area = Some(demos_area).filter(|a| a.height > 0);
+        let levelstat_area = Some(levelstat_area).filter(|_| with_levelstat);
         // With rows to spare for profiles, the commandline lines up with demos above wrappers
         if let Some(demos) = demos_area
-            && !demos_beside
             && !commandline_collapsed
             && wrappers_area.height == options_area.height
             && demos.height > commandline_area.height
@@ -201,6 +176,10 @@ impl MainLayout {
         }
         let hidden_sections = [
             (Section::Stats, stats_area.height == 0),
+            (
+                Section::Levelstat,
+                levelstat_requested && levelstat_area.is_none(),
+            ),
             (Section::Demos, with_demos && demos_area.is_none()),
             (Section::Wrappers, wrappers_area.height == 0),
             (Section::Options, options_area.height == 0),
@@ -225,46 +204,38 @@ impl MainLayout {
         }
     }
 
-    /// Second page: profiles on the left, `sections` stacked on the right at full height,
-    /// with demos beside wrappers if both fit. Other sections get empty areas.
-    pub fn hidden_page(area: Rect, sections: &[Section], with_levelstat: bool) -> Self {
+    /// Second page: profiles on the left, `sections` stacked on the right at full height:
+    /// demos, levelstat taking the spare height, stats, wrappers, options. Other sections
+    /// get empty areas.
+    pub fn hidden_page(area: Rect, sections: &[Section]) -> Self {
         let [profiles_area, details_area] = Layout::horizontal([Fill(1); 2]).areas(area);
         let has = |section| sections.contains(&section);
-        let demos_beside = has(Section::Wrappers)
-            && has(Section::Demos)
-            && details_area.width >= STATS_SPLIT_WIDTH + DEMOS_MIN_WIDTH;
         let height = |section, full| match has(section) {
-            true => full,
-            false => 0,
+            true => Length(full),
+            false => Length(0),
         };
         let [
+            demos_area,
+            levelstat_area,
             stats_area,
-            standalone_demos_area,
             wrappers_area,
             options_area,
             _,
         ] = Layout::vertical([
-            Length(height(Section::Stats, STATS_HEIGHT)),
-            Length(match demos_beside {
+            height(Section::Demos, DEMOS_HEIGHT),
+            match has(Section::Levelstat) {
+                true => Fill(1),
+                false => Length(0),
+            },
+            height(Section::Stats, STATS_HEIGHT),
+            height(Section::Wrappers, WRAPPERS_HEIGHT),
+            height(Section::Options, OPTIONS_HEIGHT),
+            Fill(match has(Section::Levelstat) {
                 true => 0,
-                false => height(Section::Demos, DEMOS_HEIGHT),
+                false => 1,
             }),
-            Length(height(Section::Wrappers, WRAPPERS_HEIGHT)),
-            Length(height(Section::Options, OPTIONS_HEIGHT)),
-            Fill(1),
         ])
         .areas(details_area);
-        let (wrappers_area, demos_area) = if demos_beside {
-            let [wrappers, demos] =
-                Layout::horizontal([Length(STATS_SPLIT_WIDTH), Fill(1)]).areas(wrappers_area);
-            (wrappers, Some(demos))
-        } else {
-            (
-                wrappers_area,
-                Some(standalone_demos_area).filter(|a| a.height > 0),
-            )
-        };
-        let (stats_area, levelstat_area) = split_stats(stats_area, with_levelstat);
 
         Self {
             profiles_area,
@@ -272,9 +243,9 @@ impl MainLayout {
             iwad_area: Rect::default(),
             files_area: Rect::default(),
             wrappers_area,
-            demos_area,
+            demos_area: Some(demos_area).filter(|a| a.height > 0),
             stats_area,
-            levelstat_area,
+            levelstat_area: Some(levelstat_area).filter(|a| a.height > 0),
             commandline_area: Rect::default(),
             options_area,
             commandline_collapsed: false,
@@ -283,13 +254,31 @@ impl MainLayout {
     }
 }
 
-/// Stats with levelstat beside them if both fit.
-fn split_stats(stats_area: Rect, with_levelstat: bool) -> (Rect, Option<Rect>) {
-    if with_levelstat && stats_area.width >= STATS_SPLIT_WIDTH + LEVELSTAT_MIN_WIDTH {
-        let [stats, levelstat] =
-            Layout::horizontal([Length(STATS_SPLIT_WIDTH), Fill(1)]).areas(stats_area);
-        (stats, Some(levelstat))
-    } else {
-        (stats_area, None)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_at_any_size() {
+        for width in [0, 30, 120] {
+            for height in 0..=70 {
+                for (with_demos, with_levelstat) in
+                    [(false, false), (true, false), (false, true), (true, true)]
+                {
+                    let area = Rect::new(0, 0, width, height);
+                    let layout = MainLayout::build(
+                        area,
+                        3,
+                        6,
+                        with_demos,
+                        with_levelstat,
+                        |_, collapsed| {
+                            if collapsed { 5 } else { 9 }
+                        },
+                    );
+                    MainLayout::hidden_page(area, &layout.hidden_sections);
+                }
+            }
+        }
     }
 }

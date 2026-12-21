@@ -9,7 +9,7 @@ use ratatui::{
         Layout, Rect,
     },
     style::{Styled, Stylize},
-    text::Line,
+    text::{Line, Span},
     widgets::{Block, List, ListState, Padding},
 };
 use std::{
@@ -24,23 +24,24 @@ use crate::{
     State,
     components::confirmation::{Confirmation, render_confirmation},
     components::file_explorer::cd_to_path_or_home,
-    components::hints::{border_hints, render_hints, split_off_hints},
+    components::hints::{border_hints, hint_spans, render_hints, split_off_hints},
     components::text_input::{TextInput, TextInputAction},
     demos::{Demo, demo_name, recorded_demos, save_demo_file, write_levelstat},
     helpers::{cycle, ellipsize_path, init_terminal, restore_terminal, wrap_index_offset},
-    levelstat::{LevelstatSession, clear_levelstat, read_levelstat},
+    levelstat::{LevelstatSession, clear_levelstat, fitting_sessions, read_levelstat},
     profile::{Launch, Profile, ProfileSorting, WarpTo, WrapperMode},
     screens::Screen,
     screens::about_screen::open_about_screen,
     screens::demo_manager::open_demo_manager,
     screens::iwad_picker::open_iwad_picker,
+    screens::levelstat_screen::{levelstat_lines, open_levelstat_screen},
     screens::main_layout::{MainLayout, SECTION_CHROME},
     screens::proton_picker::find_installed_proton_runners,
     screens::sourceport_picker::open_sourceport_picker,
     screens::warp_screen::open_warp_screen,
     screenshots::*,
     sourceport::Sourceport,
-    theme::ThemeType,
+    theme::{Theme, ThemeType},
 };
 
 pub const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
@@ -108,8 +109,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .main_has_hidden_sections
         .set(!main_layout.hidden_sections.is_empty());
     if state.show_hidden_sections && !main_layout.hidden_sections.is_empty() {
-        main_layout =
-            MainLayout::hidden_page(main_area, &main_layout.hidden_sections, has_levelstat);
+        main_layout = MainLayout::hidden_page(main_area, &main_layout.hidden_sections);
     }
     match confirmation {
         Some(confirmation) => render_confirmation(frame, hints_area, &state.theme, confirmation),
@@ -121,7 +121,6 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .padding(Padding::uniform(1));
     let profiles_inner_area = profiles_block.inner(main_layout.profiles_area);
     let page_size = (profiles_inner_area.height as usize).max(1);
-    state.profiles_page_size.set(page_size);
     let page_count = state.profiles.len().div_ceil(page_size);
     let page_start = state.active_profile_idx / page_size * page_size;
 
@@ -280,77 +279,65 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         ]),
         wrappers_block.inner(main_layout.wrappers_area),
     );
+    let levelstat_height =
+        (main_layout.levelstat_area).map_or(0, |a| a.height.saturating_sub(SECTION_CHROME));
+    let shown_sessions = match active_profile.filter(|p| p.supports_levelstat()) {
+        Some(profile) => fitting_sessions(&profile.levelstats, levelstat_height as usize),
+        None => 0,
+    };
+    state.levelstat_shown_sessions.set(shown_sessions);
     if let Some(demos_area) = main_layout.demos_area {
         render_demos(state, frame, demos_area, active_profile);
     }
 
-    // Side by side, or sharing one area and toggled with S
-    let (stats_area, levelstat_area) = match main_layout.levelstat_area {
-        Some(levelstat_area) => (Some(main_layout.stats_area), Some(levelstat_area)),
-        None if has_levelstat && state.show_levelstat => (None, Some(main_layout.stats_area)),
-        None => (Some(main_layout.stats_area), None),
-    };
-    let stats_section_title = |label: String| -> Line {
-        if !has_levelstat || main_layout.levelstat_area.is_some() {
-            Line::from(format!(" {label} ").set_style(state.theme.block_header))
-        } else {
+    let stats_area = main_layout.stats_area;
+    let stats_block = Block::bordered()
+        .border_style(state.theme.block_border)
+        .padding(Padding::uniform(1))
+        .title(" Stats ".set_style(state.theme.block_header));
+    frame.render_widget(&stats_block, stats_area);
+    frame.render_widget(
+        List::new(vec![
             Line::from(vec![
-                " S: "
-                    .set_style(state.theme.block_header)
-                    .fg(state.theme.hotkey_fg),
-                format!("{label} ").set_style(state.theme.block_header),
-            ])
-        }
-    };
-    if let Some(stats_area) = stats_area {
-        let stats_block = Block::bordered()
-            .border_style(state.theme.block_border)
-            .padding(Padding::uniform(1))
-            .title(stats_section_title("Stats".to_string()));
-        frame.render_widget(&stats_block, stats_area);
-        frame.render_widget(
-            List::new(vec![
-                Line::from(vec![
-                    "Last session:   ".into(),
-                    active_profile
-                        .map_or_else(
-                            || "-".to_string(),
-                            |p| format_playtime(p.last_session_playtime),
-                        )
-                        .set_style(state.theme.stat_secondary),
-                ]),
-                Line::from(vec![
-                    "Total playtime: ".into(),
-                    active_profile
-                        .map_or_else(|| "-".to_string(), |p| format_playtime(p.total_playtime))
-                        .set_style(state.theme.stat_primary),
-                ]),
-                Line::from(vec![]),
-                Line::from(vec![
-                    "Last played: ".into(),
-                    active_profile
-                        .and_then(|p| p.last_played)
-                        .map_or_else(
-                            || "Never".to_string(),
-                            |lp| lp.format(STATS_DATE_FORMAT).to_string(),
-                        )
-                        .set_style(state.theme.stat_secondary),
-                ]),
-                Line::from(vec![
-                    "Created:     ".into(),
-                    active_profile
-                        .map_or_else(
-                            || "-".to_string(),
-                            |p| p.created_at.format(STATS_DATE_FORMAT).to_string(),
-                        )
-                        .set_style(state.theme.stat_primary),
-                ]),
+                "Last session:   ".into(),
+                active_profile
+                    .map_or_else(
+                        || "-".to_string(),
+                        |p| format_playtime(p.last_session_playtime),
+                    )
+                    .set_style(state.theme.stat_secondary),
             ]),
-            stats_block.inner(stats_area),
-        );
-    }
-    if let (Some(levelstat_area), Some(profile)) = (levelstat_area, active_profile) {
-        render_levelstat(state, frame, levelstat_area, profile, stats_section_title);
+            Line::from(vec![
+                "Total playtime: ".into(),
+                active_profile
+                    .map_or_else(|| "-".to_string(), |p| format_playtime(p.total_playtime))
+                    .set_style(state.theme.stat_primary),
+            ]),
+            Line::from(vec![]),
+            Line::from(vec![
+                "Last played: ".into(),
+                active_profile
+                    .and_then(|p| p.last_played)
+                    .map_or_else(
+                        || "Never".to_string(),
+                        |lp| lp.format(STATS_DATE_FORMAT).to_string(),
+                    )
+                    .set_style(state.theme.stat_secondary),
+            ]),
+            Line::from(vec![
+                "Created:     ".into(),
+                active_profile
+                    .map_or_else(
+                        || "-".to_string(),
+                        |p| p.created_at.format(STATS_DATE_FORMAT).to_string(),
+                    )
+                    .set_style(state.theme.stat_primary),
+            ]),
+        ]),
+        stats_block.inner(stats_area),
+    );
+    if let (Some(levelstat_area), Some(profile)) = (main_layout.levelstat_area, active_profile) {
+        render_levelstat(state, frame, levelstat_area, profile, shown_sessions);
     }
     let commandline_hints: &[(&str, &str)] = if is_editing {
         &[]
@@ -467,7 +454,7 @@ fn main_hints(state: &State, with_screens: bool) -> Vec<Vec<(&'static str, &'sta
     if state.pending_confirmation.is_some() {
         return Vec::new();
     }
-    let mut nav = vec![("Arrows, H/J/K/L, Tab", "Navigate")];
+    let mut nav = vec![("Up/Down, J/K, Tab", "Navigate")];
     // Profiles can only be reordered with manual sorting
     if state.profile_ordering == ProfileSorting::Manual {
         nav.push(("Ctrl+Navigate", "Reorder"));
@@ -488,71 +475,53 @@ fn main_hints(state: &State, with_screens: bool) -> Vec<Vec<(&'static str, &'sta
     hints
 }
 
-/// The selected session's lines as the port wrote them, the latest ones if not all fit.
-fn render_levelstat<'a>(
-    state: &State,
-    frame: &mut Frame,
-    area: Rect,
-    profile: &Profile,
-    section_title: impl Fn(String) -> Line<'a>,
-) {
-    let selected = profile.levelstat_session(state.levelstat_offset);
-    let sessions_count = profile.levelstats.len();
-    let title = match selected {
-        Some((idx, session)) => {
-            let started_at = session.started_at.format(STATS_DATE_FORMAT);
-            if sessions_count > 1 {
-                format!("Levelstat [{}/{sessions_count}] ({started_at})", idx + 1)
-            } else {
-                format!("Levelstat ({started_at})")
-            }
-        }
-        None => "Levelstat".to_string(),
-    };
-    let mut block = Block::bordered()
+/// A section's entries count, for the right of its top border.
+pub fn total_title<'a>(theme: &Theme, count: usize) -> Line<'a> {
+    Line::from(format!(" {count} total ").set_style(theme.block_header)).right_aligned()
+}
+
+/// The latest `shown` sessions, those that fit.
+fn render_levelstat(state: &State, frame: &mut Frame, area: Rect, profile: &Profile, shown: usize) {
+    let title = Line::from(vec![
+        " L: "
+            .set_style(state.theme.block_header)
+            .fg(state.theme.hotkey_fg),
+        "Levelstat ".set_style(state.theme.block_header),
+    ]);
+    let block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
-        .title(section_title(title));
-    if sessions_count > 1 {
-        let hints = [("[", "Prev"), ("]", "Next")];
-        block = block.title_bottom(border_hints(&state.theme, &hints, None, area.width));
-    }
+        .title(title)
+        .title(total_title(&state.theme, profile.levelstats.len()));
     let inner_area = block.inner(area);
     frame.render_widget(block, area);
-    let session_lines = selected.map_or(&[][..], |(_, session)| &session.lines);
-    if session_lines.is_empty() {
-        let text = match selected {
-            Some(_) => "No levels completed during the run",
-            None => "No levels completed yet",
-        };
-        frame.render_widget(text.set_style(state.theme.placeholder), inner_area);
+    if profile.levelstats.is_empty() {
+        frame.render_widget(
+            "No levels completed yet".set_style(state.theme.placeholder),
+            inner_area,
+        );
         return;
     }
-    let skipped = session_lines
-        .len()
-        .saturating_sub(inner_area.height as usize);
-    let lines: Vec<Line> = (session_lines.iter().skip(skipped))
-        .map(|l| l.as_str().set_style(state.theme.stat_primary).into())
-        .collect();
+    let lines = levelstat_lines(&state.theme, &profile.levelstats[..shown], false);
     frame.render_widget(List::new(lines), inner_area);
 }
 
-/// Latest personal demos, with those recorded in the selected levelstat session highlighted.
+/// Latest personal demos, with those recorded in the shown levelstat sessions highlighted.
 fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&Profile>) {
-    let recording_title = |label: &'static str| {
+    // A hint with its value, on the bottom border like other hints
+    let recording_hint = |with_label: bool| {
         let (value, style) = if profile.is_some_and(|p| p.recording) {
             ("On ", state.theme.wrapper_on)
         } else {
             ("Off ", state.theme.wrapper_off)
         };
-        Line::from(vec![
-            " R: "
-                .set_style(state.theme.block_header)
-                .fg(state.theme.hotkey_fg),
-            label.set_style(state.theme.block_header),
-            value.set_style(state.theme.block_header.patch(style)),
-        ])
-        .right_aligned()
+        let [key, label] = hint_spans(&state.theme, "R", "Recording:");
+        let value = Span::styled(value, style.bg(state.theme.hint_bg));
+        let spans = match with_label {
+            true => vec![" ".into(), key, label, value, " ".into()],
+            false => vec![" ".into(), key, value, " ".into()],
+        };
+        Line::from(spans).right_aligned()
     };
     let demos_title = Line::from(vec![
         " D: "
@@ -560,19 +529,20 @@ fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&P
             .fg(state.theme.hotkey_fg),
         "Demos ".set_style(state.theme.block_header),
     ]);
-    let full_recording_title = recording_title("Recording: ");
-    // Corners and a gap between the titles
-    let recording_title =
-        if demos_title.width() + full_recording_title.width() + 3 <= area.width as usize {
-            full_recording_title
-        } else {
-            recording_title("")
-        };
+    let full_recording_hint = recording_hint(true);
+    let recording_hint = match full_recording_hint.width() + 2 /* corners */ <= area.width as usize
+    {
+        true => full_recording_hint,
+        false => recording_hint(false),
+    };
     let block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(demos_title)
-        .title(recording_title);
+        .title(profile.map_or_else(Line::default, |p| {
+            total_title(&state.theme, p.personal_demos.len())
+        }))
+        .title_bottom(recording_hint);
     let inner_area = block.inner(area);
     frame.render_widget(block, area);
     let demos = profile.map_or(&[][..], |p| &p.personal_demos);
@@ -583,13 +553,20 @@ fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&P
         );
         return;
     }
+    let sessions = 0..state.levelstat_shown_sessions.get();
     let is_highlighted = |demo: &Demo| {
-        profile.is_some_and(|p| {
-            p.supports_levelstat() && p.is_levelstat_demo(state.levelstat_offset, demo)
-        })
+        profile
+            .is_some_and(|p| p.supports_levelstat() && p.is_levelstat_demo(sessions.clone(), demo))
     };
-    // The oldest highlighted one, so that the newer ones above it show too
-    let scroll_to = (demos.iter().rev()).rposition(|d| is_highlighted(d));
+    // As many highlighted ones as fit, the newest first
+    let first_highlighted = (demos.iter().rev()).position(&is_highlighted);
+    let last_highlighted = (demos.iter().rev()).rposition(&is_highlighted);
+    let offset = match (first_highlighted, last_highlighted) {
+        (Some(first), Some(last)) => (last + 1)
+            .saturating_sub(inner_area.height as usize)
+            .min(first),
+        _ => 0,
+    };
     let list = List::new(demos.iter().rev().map(|d| {
         let style = if !fs::exists(&d.path).unwrap_or(false) {
             state.theme.file_error
@@ -600,8 +577,7 @@ fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&P
         };
         d.stem().set_style(style)
     }));
-    // Only scrolls to keep the highlighted demos in view, as the list sets no highlight style
-    let mut list_state = ListState::default().with_selected(scroll_to);
+    let mut list_state = ListState::default().with_offset(offset);
     frame.render_stateful_widget(list, inner_area, &mut list_state);
 }
 
@@ -701,7 +677,6 @@ pub fn handle_main_screen_event(
                     KeyCode::Char('a') if !k.modifiers.contains(KeyModifiers::ALT) => {
                         state.profiles.push(create_new_profile(state));
                         state.active_profile_idx = state.profiles.len() - 1;
-                        state.levelstat_offset = 0;
                     }
                     KeyCode::Char('w') if profiles_count > 0 => open_warp_screen(state),
                     KeyCode::Char('x') if profiles_count > 0 => {
@@ -726,12 +701,6 @@ pub fn handle_main_screen_event(
                         if let Some(profile) = active_profile.filter(|p| p.supports_demos()) {
                             profile.recording = !profile.recording;
                         }
-                    }
-                    KeyCode::Left | KeyCode::Char('h') => {
-                        handle_page_nav(state, -1);
-                    }
-                    KeyCode::Right | KeyCode::Char('l') => {
-                        handle_page_nav(state, 1);
                     }
                     KeyCode::Char(' ') if profiles_count > 0 => {
                         if let Some(profile) = &active_profile {
@@ -809,18 +778,12 @@ pub fn handle_main_screen_event(
                         );
                         state.active_screen = Screen::ScreenshotFolderBrowser;
                     }
-                    KeyCode::Char('s')
+                    KeyCode::Char('l')
                         if active_profile
                             .as_deref()
                             .is_some_and(Profile::supports_levelstat) =>
                     {
-                        state.show_levelstat = !state.show_levelstat;
-                    }
-                    KeyCode::Char(c @ ('[' | ']')) if profiles_count > 0 => {
-                        let sessions_count = active_profile.map_or(0, |p| p.levelstats.len());
-                        let step = if c == '[' { -1 } else { 1 };
-                        let offset = state.levelstat_offset.min(sessions_count.saturating_sub(1));
-                        state.levelstat_offset = wrap_index_offset(offset, step, sessions_count);
+                        open_levelstat_screen(state);
                     }
                     KeyCode::Char('o') if profiles_count > 0 => {
                         if k.modifiers.contains(KeyModifiers::ALT) {
@@ -961,8 +924,6 @@ pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), Strin
             });
             info!("Saved levelstat of {} levels", session.lines.len());
             profile.levelstats.insert(0, session);
-            profile.prune_levelstats();
-            state.levelstat_offset = 0;
         }
         if record || completed_levels || session_playtime >= MIN_COUNTED_SESSION {
             profile.last_played = Some(started_at_local);
@@ -1057,7 +1018,6 @@ fn handle_profile_nav(state: &mut State, offset: i32) {
     }
     state.active_profile_idx =
         wrap_index_offset(state.active_profile_idx, offset, state.profiles.len());
-    state.levelstat_offset = 0;
     let active_profile = &mut state.profiles[state.active_profile_idx];
     if !active_profile.is_initialized {
         active_profile.invalidate();
@@ -1065,18 +1025,6 @@ fn handle_profile_nav(state: &mut State, offset: i32) {
 }
 
 /// Moves to the same row on the previous/next page, or the last profile if that row is empty.
-fn handle_page_nav(state: &mut State, offset: i32) {
-    if state.profiles.is_empty() {
-        return;
-    }
-    let page_size = state.profiles_page_size.get().max(1);
-    let page_count = state.profiles.len().div_ceil(page_size);
-    let page = wrap_index_offset(state.active_profile_idx / page_size, offset, page_count);
-    let row = state.active_profile_idx % page_size;
-    state.active_profile_idx = (page * page_size + row).min(state.profiles.len() - 1);
-    handle_profile_nav(state, 0);
-}
-
 fn handle_profile_swap(state: &mut State, offset: i32) {
     if state.profiles.is_empty() {
         return;

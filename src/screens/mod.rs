@@ -3,6 +3,7 @@ pub mod demo_manager;
 pub mod file_browser;
 pub mod file_manager;
 pub mod iwad_picker;
+pub mod levelstat_screen;
 mod main_layout;
 pub mod main_screen;
 pub mod proton_picker;
@@ -25,6 +26,7 @@ pub enum Screen {
     DemoManager,
     DemoFolderBrowser,
     Warp,
+    Levelstat,
     ProtonPicker,
     About,
 }

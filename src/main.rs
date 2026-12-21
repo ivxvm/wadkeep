@@ -31,7 +31,7 @@ use logging::*;
 use profile::{Profile, ProfileSorting};
 use screens::{
     Screen, about_screen::*, demo_manager::*, file_browser::*, file_manager::*, iwad_picker::*,
-    main_screen::*, proton_picker::*, sourceport_picker::*, warp_screen::*,
+    levelstat_screen::*, main_screen::*, proton_picker::*, sourceport_picker::*, warp_screen::*,
 };
 use sourceport::{FlatpakApp, Sourceport};
 use theme::*;
@@ -87,9 +87,6 @@ struct State {
     pending_confirmation: Option<Confirmation>,
     // TODO: if more Cell fields (values written while rendering) appear, move them out of State
     // into a separate RenderState that only render_main_screen takes as &mut, and drop the Cells
-    /// Profile rows per page, as last rendered; Cell because rendering only borrows State
-    #[serde(skip)]
-    profiles_page_size: Cell<usize>,
     /// Main screen shows the sections that don't fit on its main page (F2)
     #[serde(skip)]
     show_hidden_sections: bool,
@@ -101,12 +98,16 @@ struct State {
     /// Profiles' work dirs go here, beside the config file
     #[serde(skip)]
     profiles_dir: PathBuf,
-    /// Levelstat replaces stats when they don't fit side by side
+    /// Sessions from the latest shown on the main screen as last rendered, whose demos are
+    /// highlighted; Cell because rendering only borrows State
     #[serde(skip)]
-    show_levelstat: bool,
-    /// Sessions back from the latest
+    levelstat_shown_sessions: Cell<usize>,
+    /// Rows scrolled on the levelstat screen; may exceed the max after a resize
     #[serde(skip)]
-    levelstat_offset: usize,
+    levelstat_scroll: usize,
+    /// As last rendered
+    #[serde(skip)]
+    levelstat_max_scroll: Cell<usize>,
     #[serde(skip)]
     #[educe(Default(expression = new_file_explorer()))]
     file_explorer: FileExplorer,
@@ -279,6 +280,7 @@ fn render(state: &State, frame: &mut Frame) {
         Screen::ProtonPicker => render_proton_picker_screen(state, frame),
         Screen::Warp => render_warp_screen(state, frame),
         Screen::About => render_about_screen(state, frame),
+        Screen::Levelstat => render_levelstat_screen(state, frame),
         Screen::SourceportFileBrowser
         | Screen::IwadFileBrowser
         | Screen::ScreenshotFolderBrowser
@@ -297,6 +299,7 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
         Screen::ProtonPicker => handle_proton_picker_event(&event, &mut state),
         Screen::Warp => handle_warp_screen_event(event, state, terminal),
         Screen::About => handle_about_screen_event(event, state),
+        Screen::Levelstat => handle_levelstat_screen_event(event, state),
         Screen::SourceportFileBrowser
         | Screen::IwadFileBrowser
         | Screen::ScreenshotFolderBrowser

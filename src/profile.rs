@@ -2,6 +2,7 @@ use chrono::prelude::*;
 use crustywad::Wad;
 use serde::{Deserialize, Serialize};
 use std::{
+    ops::Range,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -225,28 +226,11 @@ impl Profile {
         (self.sourceport.as_ref()).is_some_and(Sourceport::supports_demos)
     }
 
-    /// The session `offset` back from the latest, or the oldest if there are fewer.
-    pub fn levelstat_session(&self, offset: usize) -> Option<(usize, &LevelstatSession)> {
-        let last = self.levelstats.len().checked_sub(1)?;
-        let idx = offset.min(last);
-        Some((idx, &self.levelstats[idx]))
-    }
-
-    /// An empty entry only marks a run, so one is kept while it is the latest
-    /// or has a personal demo linked to it.
-    pub fn prune_levelstats(&mut self) {
-        let demos = &self.personal_demos;
-        let mut idx = 0;
-        self.levelstats.retain(|s| {
-            idx += 1;
-            idx == 1 || !s.lines.is_empty() || demos.iter().any(|d| d.recorded_at == s.started_at)
-        });
-    }
-
-    /// Whether `demo` was recorded in the levelstat session at `offset`.
-    pub fn is_levelstat_demo(&self, offset: usize, demo: &Demo) -> bool {
-        self.levelstat_session(offset)
-            .is_some_and(|(_, session)| session.started_at == demo.recorded_at)
+    /// Whether `demo` was recorded in one of the levelstat `sessions`.
+    pub fn is_levelstat_demo(&self, sessions: Range<usize>, demo: &Demo) -> bool {
+        (self.levelstats.get(sessions).unwrap_or_default())
+            .iter()
+            .any(|s| s.started_at == demo.recorded_at)
     }
 
     /// Maps to warp to and the file they were read from: the primary WAD, else the IWAD.
