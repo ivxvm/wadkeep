@@ -93,8 +93,8 @@ pub fn handle_file_explorer_event(
                 Input::ToggleShowHidden | Input::ToggleShowParent => old_selection,
                 _ => None,
             };
-            let reselected = reselect
-                .and_then(|path| file_explorer.files().iter().position(|f| f.path == path));
+            let reselected =
+                reselect.and_then(|path| file_explorer.files().iter().position(|f| f.path == path));
             if let Some(idx) = reselected {
                 file_explorer.set_selected_idx(idx);
             }
