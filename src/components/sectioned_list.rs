@@ -55,10 +55,16 @@ pub fn render_sectioned_list(
         .iter()
         .position(|r| matches!(r, Row::Item(i, _) if *i == selected))
         .unwrap_or(0);
+    // Unselectable rows right after the selection belong to it, e.g. its details
+    let selected_end = selected_row
+        + (rows.iter().skip(selected_row + 1))
+            .take_while(|r| matches!(r, Row::Item(UNSELECTABLE, _)))
+            .count();
     let height = inner.height as usize;
     // keep the row below the selection visible too, so the trailing padding shows at the end
-    let offset = (selected_row + 2)
+    let offset = (selected_end + 2)
         .saturating_sub(height)
+        .min(selected_row)
         .min(rows.len().saturating_sub(height));
     let buf = frame.buffer_mut();
     for (y, row) in (inner.y..inner.bottom()).zip(rows.iter().skip(offset)) {

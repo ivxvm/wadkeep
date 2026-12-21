@@ -506,7 +506,7 @@ fn render_levelstat(state: &State, frame: &mut Frame, area: Rect, profile: &Prof
     frame.render_widget(List::new(lines), inner_area);
 }
 
-/// Latest personal demos, with those recorded in the shown levelstat sessions highlighted.
+/// Latest personal demos, then external ones, as many as fit.
 fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&Profile>) {
     // A hint with its value, on the bottom border like other hints
     let recording_hint = |with_label: bool| {
@@ -540,45 +540,37 @@ fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&P
         .padding(Padding::uniform(1))
         .title(demos_title)
         .title(profile.map_or_else(Line::default, |p| {
-            total_title(&state.theme, p.personal_demos.len())
+            total_title(
+                &state.theme,
+                p.personal_demos.len() + p.external_demos.len(),
+            )
         }))
         .title_bottom(recording_hint);
     let inner_area = block.inner(area);
     frame.render_widget(block, area);
     let demos = profile.map_or(&[][..], |p| &p.personal_demos);
-    if demos.is_empty() {
+    let external_demos = profile.map_or(&[][..], |p| &p.external_demos);
+    if demos.is_empty() && external_demos.is_empty() {
         frame.render_widget(
             "No demos recorded".set_style(state.theme.placeholder),
             inner_area,
         );
         return;
     }
-    let sessions = 0..state.levelstat_shown_sessions.get();
-    let is_highlighted = |demo: &Demo| {
-        profile
-            .is_some_and(|p| p.supports_levelstat() && p.is_levelstat_demo(sessions.clone(), demo))
+    let style = |path: &str, style| match fs::exists(path).unwrap_or(false) {
+        true => style,
+        false => state.theme.file_error,
     };
-    // As many highlighted ones as fit, the newest first
-    let first_highlighted = (demos.iter().rev()).position(&is_highlighted);
-    let last_highlighted = (demos.iter().rev()).rposition(&is_highlighted);
-    let offset = match (first_highlighted, last_highlighted) {
-        (Some(first), Some(last)) => (last + 1)
-            .saturating_sub(inner_area.height as usize)
-            .min(first),
-        _ => 0,
-    };
-    let list = List::new(demos.iter().rev().map(|d| {
-        let style = if !fs::exists(&d.path).unwrap_or(false) {
-            state.theme.file_error
-        } else if is_highlighted(d) {
-            state.theme.file_secondary
-        } else {
-            state.theme.file_primary
-        };
-        d.stem().set_style(style)
-    }));
-    let mut list_state = ListState::default().with_offset(offset);
-    frame.render_stateful_widget(list, inner_area, &mut list_state);
+    let personal = (demos.iter().rev())
+        .map(|d| Line::from(d.stem().set_style(style(&d.path, state.theme.file_primary))));
+    let external = external_demos.iter().map(|path| {
+        let stem = Path::new(path).file_stem().and_then(|s| s.to_str());
+        Line::from(
+            stem.unwrap_or(path)
+                .set_style(style(path, state.theme.file_secondary)),
+        )
+    });
+    frame.render_widget(List::new(personal.chain(external)), inner_area);
 }
 
 pub fn handle_main_screen_event(

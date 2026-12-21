@@ -20,7 +20,7 @@ use crate::{
         cd_to_path_or_home, handle_file_explorer_event, path_input_is_valid, try_open_folder,
     },
     components::hints::{render_hints, split_off_hints},
-    components::sectioned_list::{ITEM_CHROME, Item, render_sectioned_list},
+    components::sectioned_list::{ITEM_CHROME, Item, UNSELECTABLE, render_sectioned_list},
     components::text_input::{TextInput, TextInputAction},
     demos::{delete_demo_files, rename_demo},
     helpers::{ellipsize_path, wrap_index_offset},
@@ -144,35 +144,60 @@ pub fn render_demo_manager_screen(state: &State, frame: &mut Frame) {
         return;
     }
     let path_width = (list_area.width as usize).saturating_sub(ITEM_CHROME);
-    let file_style = |path: &str| {
+    let file_style = |path: &str, style| {
         if fs::exists(path).unwrap_or(false) {
-            state.theme.file_primary
+            style
         } else {
             state.theme.file_error
         }
     };
+    let gap = |i: usize| (i > 0).then(|| (UNSELECTABLE, Line::default()));
     let personal_items: Vec<Item> = (profile.personal_demos.iter().rev().enumerate())
-        .map(|(i, demo)| {
-            let mut spans = vec![demo.stem().to_string().set_style(file_style(&demo.path))];
+        .flat_map(|(i, demo)| {
+            let mut spans = vec![
+                demo.stem()
+                    .to_string()
+                    .set_style(file_style(&demo.path, state.theme.stat_secondary)),
+            ];
             if !demo.has_default_name() {
                 let recorded_at = demo.recorded_at.format(DATE_FORMAT);
                 spans.push(format!(" ({recorded_at})").set_style(state.theme.proton_annotation));
             }
-            (i, Line::from(spans))
+            let levelstat = (profile.levelstats.iter()).find(|s| s.started_at == demo.recorded_at);
+            let levelstat_lines: Vec<Line> = match levelstat {
+                Some(session) if session.lines.is_empty() => {
+                    vec![Line::from(
+                        "  no levels completed".set_style(state.theme.placeholder),
+                    )]
+                }
+                Some(session) => (session.lines.iter())
+                    .map(|l| Line::from(format!("  {l}").set_style(state.theme.stat_primary)))
+                    .collect(),
+                None => Vec::new(),
+            };
+            (gap(i).into_iter())
+                .chain([(i, Line::from(spans))])
+                .chain(levelstat_lines.into_iter().map(|l| (UNSELECTABLE, l)))
         })
         .collect();
-    let personal_count = personal_items.len();
+    let personal_count = profile.personal_demos.len();
     let external_items: Vec<Item> = (profile.external_demos.iter().enumerate())
-        .map(|(i, path)| {
-            let line = ellipsize_path(path, path_width).set_style(file_style(path));
-            (personal_count + i, Line::from(line))
+        .flat_map(|(i, path)| {
+            let line = ellipsize_path(path, path_width)
+                .set_style(file_style(path, state.theme.file_primary));
+            gap(i)
+                .into_iter()
+                .chain([(personal_count + i, Line::from(line))])
         })
         .collect();
     render_sectioned_list(
         frame,
         list_area,
         &state.theme,
-        vec![("Personal", personal_items), ("External", external_items)],
+        vec![
+            ("Personal demos", personal_items),
+            ("External demos", external_items),
+        ],
         state.active_demo_idx,
     );
 
