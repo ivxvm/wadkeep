@@ -4,98 +4,97 @@ use ratatui::{
     layout::Rect,
     style::Styled,
     text::Line,
-    widgets::{Block, List, Padding},
+    widgets::{Block, Padding},
 };
 
 use crate::{
     State,
-    components::hints::{hint_spans, render_hints, split_off_hints},
+    components::confirmation::{Confirmation, render_confirmation},
+    components::hints::{render_hints, split_off_hints},
+    components::sectioned_list::{Item, UNSELECTABLE, render_sectioned_list},
+    helpers::wrap_index_offset,
     levelstat::LevelstatSession,
     screens::{
         Screen,
-        main_layout::SECTION_CHROME,
         main_screen::{STATS_DATE_FORMAT, total_title},
     },
     theme::Theme,
 };
 
 pub fn open_levelstat_screen(state: &mut State) {
-    state.levelstat_scroll = 0;
+    state.active_levelstat_idx = 0;
     state.active_screen = Screen::Levelstat;
 }
 
-/// Each session as a date header over its lines as the port wrote them, indented;
-/// `spaced` with a blank line between sessions.
+/// A date header, greyed out if no level was completed, over the session's lines
+/// as the port wrote them, indented.
 pub fn levelstat_lines<'a>(
     theme: &'a Theme,
-    sessions: &'a [LevelstatSession],
-    spaced: bool,
+    session: &'a LevelstatSession,
 ) -> impl Iterator<Item = Line<'a>> {
-    sessions.iter().enumerate().flat_map(move |(idx, session)| {
-        let gap = (spaced && idx > 0).then(Line::default);
-        let started_at = session.started_at.format(STATS_DATE_FORMAT);
-        let mut header = Line::from(started_at.to_string().set_style(theme.stat_secondary));
-        if session.lines.is_empty() {
-            header.push_span(" - no levels completed".set_style(theme.placeholder));
-        }
-        let lines = (session.lines.iter())
-            .map(|l| Line::from(format!("  {l}").set_style(theme.stat_primary)));
-        gap.into_iter().chain([header]).chain(lines)
-    })
+    let started_at = session.started_at.format(STATS_DATE_FORMAT);
+    let header_style = match session.lines.is_empty() {
+        true => theme.placeholder,
+        false => theme.stat_secondary,
+    };
+    let header = Line::from(started_at.to_string().set_style(header_style));
+    let lines =
+        (session.lines.iter()).map(|l| Line::from(format!("  {l}").set_style(theme.stat_primary)));
+    std::iter::once(header).chain(lines)
 }
 
-/// All sessions of the active profile, latest first, scrolled if they don't fit.
+/// All sessions of the active profile, latest first.
 pub fn render_levelstat_screen(state: &State, frame: &mut Frame) {
     let sessions = &state.profiles[state.active_profile_idx].levelstats;
-    let gaps_count = sessions.len().saturating_sub(1);
-    let rows_count = gaps_count + sessions.iter().map(|s| 1 + s.lines.len()).sum::<usize>();
-    let hints_with = |scrolls: bool| -> Vec<&[(&str, &str)]> {
-        match scrolls {
-            true => vec![&[("Up/Down, J/K", "Scroll")], &[("Esc, Q", "Back")]],
-            false => vec![&[("Esc, Q", "Back")]],
-        }
+    let hints: &[&[(&str, &str)]] = match state.pending_confirmation {
+        Some(_) => &[],
+        None if sessions.is_empty() => &[&[("Esc, Q", "Back")]],
+        None => &[
+            &[("Up/Down, J/K, Tab", "Navigate")],
+            &[("X", "Delete")],
+            &[("Esc, Q", "Back")],
+        ],
     };
-    let mut hints = hints_with(false);
-    let mut areas = split_off_hints(frame.area(), &hints);
-    let inner_height =
-        |[main_area, _]: [Rect; 2]| main_area.height.saturating_sub(SECTION_CHROME) as usize;
-    // The scroll hint can take another hints row, which only leaves less room
-    if rows_count > inner_height(areas) {
-        hints = hints_with(true);
-        areas = split_off_hints(frame.area(), &hints);
-    }
-    let [main_area, hints_area] = areas;
-    let spans =
-        (hints.iter().flat_map(|group| group.iter()).enumerate()).flat_map(|(i, &(key, label))| {
-            let gap = (i > 0).then(|| "  ".into());
-            gap.into_iter().chain(hint_spans(&state.theme, key, label))
-        });
-    // Centered on one line if it fits, like the about screen's
-    let line = Line::from_iter(spans).centered();
-    match line.width() <= hints_area.width as usize {
-        true => frame.render_widget(line, hints_area),
-        false => render_hints(frame, hints_area, &state.theme, &hints),
+    let [main_area, hints_area] = split_off_hints(frame.area(), hints);
+    match state.pending_confirmation {
+        Some(confirmation) => render_confirmation(frame, hints_area, &state.theme, confirmation),
+        None => render_hints(frame, hints_area, &state.theme, hints),
     }
 
-    let block = Block::bordered()
-        .border_style(state.theme.block_border)
-        .padding(Padding::uniform(1))
-        .title(" Levelstat ".set_style(state.theme.block_header))
-        .title(total_title(&state.theme, sessions.len()));
-    let inner_area = block.inner(main_area);
-    frame.render_widget(block, main_area);
     if sessions.is_empty() {
+        let block = Block::bordered()
+            .border_style(state.theme.block_border)
+            .padding(Padding::uniform(1))
+            .title(" Levelstat ".set_style(state.theme.block_header));
+        let inner_area = block.inner(main_area);
+        frame.render_widget(block, main_area);
         frame.render_widget(
             "No levels completed yet".set_style(state.theme.placeholder),
             inner_area,
         );
         return;
     }
-    let max_scroll = rows_count.saturating_sub(inner_area.height as usize);
-    state.levelstat_max_scroll.set(max_scroll);
-    let lines =
-        levelstat_lines(&state.theme, sessions, true).skip(state.levelstat_scroll.min(max_scroll));
-    frame.render_widget(List::new(lines), inner_area);
+    let items: Vec<Item> = (sessions.iter().enumerate())
+        .flat_map(|(idx, session)| {
+            let gap = (idx > 0).then(|| (UNSELECTABLE, Line::default()));
+            let lines = (levelstat_lines(&state.theme, session).enumerate())
+                .map(move |(row, line)| (if row == 0 { idx } else { UNSELECTABLE }, line));
+            gap.into_iter().chain(lines)
+        })
+        .collect();
+    render_sectioned_list(
+        frame,
+        main_area,
+        &state.theme,
+        vec![("Levelstat", items)],
+        state.active_levelstat_idx,
+    );
+    let top_border = Rect {
+        width: main_area.width.saturating_sub(1), // keeps the corner
+        height: main_area.height.min(1),
+        ..main_area
+    };
+    frame.render_widget(total_title(&state.theme, sessions.len()), top_border);
 }
 
 pub fn handle_levelstat_screen_event(event: &Event, state: &mut State) {
@@ -103,15 +102,86 @@ pub fn handle_levelstat_screen_event(event: &Event, state: &mut State) {
     if k.kind != KeyEventKind::Press {
         return;
     }
-    let max_scroll = state.levelstat_max_scroll.get();
+    let sessions = &mut state.profiles[state.active_profile_idx].levelstats;
+    let count = sessions.len();
+    if let Some(confirmation) = state.pending_confirmation.take() {
+        if confirmation == Confirmation::Delete
+            && k.code == KeyCode::Char('x')
+            && state.active_levelstat_idx < count
+        {
+            sessions.remove(state.active_levelstat_idx);
+            state.active_levelstat_idx =
+                (state.active_levelstat_idx).min(sessions.len().saturating_sub(1));
+        }
+        return;
+    }
     match k.code {
         KeyCode::Esc | KeyCode::Char('q') => state.active_screen = Screen::Main,
-        KeyCode::Up | KeyCode::Char('k') => {
-            state.levelstat_scroll = state.levelstat_scroll.min(max_scroll).saturating_sub(1);
+        KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab /* Shift+Tab */ => {
+            state.active_levelstat_idx = wrap_index_offset(state.active_levelstat_idx, -1, count);
         }
-        KeyCode::Down | KeyCode::Char('j') => {
-            state.levelstat_scroll = (state.levelstat_scroll + 1).min(max_scroll);
+        KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
+            state.active_levelstat_idx = wrap_index_offset(state.active_levelstat_idx, 1, count);
+        }
+        KeyCode::Char('x') if count > 0 => {
+            state.pending_confirmation = Some(Confirmation::Delete);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::Profile;
+    use chrono::{Local, TimeDelta};
+    use crossterm::event::KeyEvent;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    fn press(state: &mut State, code: KeyCode) {
+        handle_levelstat_screen_event(&Event::Key(KeyEvent::from(code)), state);
+    }
+
+    fn rendered(state: &State) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(60, 14)).unwrap();
+        terminal
+            .draw(|frame| render_levelstat_screen(state, frame))
+            .unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn navigates_and_deletes() {
+        let mut state = State::default();
+        let session = |i: i64| LevelstatSession {
+            started_at: Local::now() - TimeDelta::days(i),
+            lines: vec![format!("MAP0{i}"); i as usize],
+        };
+        state.profiles = vec![Profile {
+            levelstats: vec![session(0), session(1), session(2)],
+            ..Default::default()
+        }];
+        open_levelstat_screen(&mut state);
+        let screen = rendered(&state);
+        assert!(screen.contains("Levelstat") && screen.contains(" 3 total ┐"));
+
+        press(&mut state, KeyCode::Up);
+        assert_eq!(state.active_levelstat_idx, 2);
+        press(&mut state, KeyCode::Char('x'));
+        press(&mut state, KeyCode::Esc);
+        assert_eq!(state.profiles[0].levelstats.len(), 3);
+
+        press(&mut state, KeyCode::Char('x'));
+        press(&mut state, KeyCode::Char('x'));
+        assert_eq!(state.active_levelstat_idx, 1);
+        assert!(!rendered(&state).contains("MAP02"));
+
+        for _ in 0..4 {
+            press(&mut state, KeyCode::Char('x'));
+        }
+        assert!(rendered(&state).contains("No levels completed yet"));
+        press(&mut state, KeyCode::Down);
+        press(&mut state, KeyCode::Char('x'));
+        assert!(state.pending_confirmation.is_none());
     }
 }

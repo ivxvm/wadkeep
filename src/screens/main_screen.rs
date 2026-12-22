@@ -540,7 +540,7 @@ fn render_levelstat(state: &State, frame: &mut Frame, area: Rect, profile: &Prof
         );
         return;
     }
-    let lines = levelstat_lines(&state.theme, &profile.levelstats[..shown], false);
+    let lines = (profile.levelstats[..shown].iter()).flat_map(|s| levelstat_lines(&state.theme, s));
     frame.render_widget(List::new(lines), inner_area);
 }
 
@@ -836,7 +836,7 @@ pub fn handle_main_screen_event(
     }
 }
 
-/// Shorter sessions (e.g. crashes, quick config checks) leave playtime stats untouched,
+/// Shorter sessions (e.g. crashes, quick config checks) leave stats and levelstat untouched,
 /// unless they recorded a demo or completed a level.
 const MIN_COUNTED_SESSION: Duration = Duration::from_secs(60);
 
@@ -994,18 +994,18 @@ pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), Strin
             None
         });
         let completed_levels = levelstat.is_some();
-        if profile.supports_levelstat() {
-            let session = levelstat.unwrap_or_else(|| LevelstatSession {
-                started_at: started_at_local,
-                lines: Vec::new(),
-            });
-            info!("Saved levelstat of {} levels", session.lines.len());
-            profile.levelstats.insert(0, session);
-        }
         if record || completed_levels || session_playtime >= MIN_COUNTED_SESSION {
             profile.last_played = Some(started_at_local);
             profile.last_session_playtime = session_playtime;
             profile.total_playtime = profile.total_playtime.add(session_playtime);
+            if profile.supports_levelstat() {
+                let session = levelstat.unwrap_or_else(|| LevelstatSession {
+                    started_at: started_at_local,
+                    lines: Vec::new(),
+                });
+                info!("Saved levelstat of {} levels", session.lines.len());
+                profile.levelstats.insert(0, session);
+            }
         } else {
             info!(
                 "Session shorter than {} with no levels completed, not counted",

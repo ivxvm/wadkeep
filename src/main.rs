@@ -102,12 +102,9 @@ struct State {
     /// highlighted; Cell because rendering only borrows State
     #[serde(skip)]
     levelstat_shown_sessions: Cell<usize>,
-    /// Rows scrolled on the levelstat screen; may exceed the max after a resize
+    /// Latest session first
     #[serde(skip)]
-    levelstat_scroll: usize,
-    /// As last rendered
-    #[serde(skip)]
-    levelstat_max_scroll: Cell<usize>,
+    active_levelstat_idx: usize,
     #[serde(skip)]
     #[educe(Default(expression = new_file_explorer()))]
     file_explorer: FileExplorer,
