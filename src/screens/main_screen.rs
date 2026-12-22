@@ -63,15 +63,13 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             };
             p.build_cmd(&state.profiles_dir, false, launch)
         })
-        .map(|c| format!("{:?}", c))
-        .unwrap_or_default();
+        .map(|c| format!("{:?}", c));
     let commandline_prefix = |collapsed: bool| {
-        let base = if collapsed {
-            "..."
-        } else {
-            base_commandline.as_str()
-        };
-        [(base, state.theme.commandline_preview)]
+        [match &base_commandline {
+            Some(_) if collapsed => ("...", state.theme.commandline_preview),
+            Some(base) => (base.as_str(), state.theme.commandline_preview),
+            None => ("Select sourceport and IWAD first", state.theme.placeholder),
+        }]
     };
     // Outside editing, an unfocused input shows the saved extra args
     let commandline_input = state.extra_args_input.clone().unwrap_or_else(|| {
@@ -151,13 +149,15 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let mut profiles_list_state = ListState::default().with_selected(selected_row);
     frame.render_widget(profiles_block, main_layout.profiles_area);
     render_profile_filter(state, frame, main_layout.profiles_area, is_editing);
-    if visible_profiles.is_empty() && !state.profiles.is_empty() {
-        frame.render_widget(
-            "No matching profiles".set_style(state.theme.placeholder),
-            profiles_inner_area,
-        );
-    }
     frame.render_stateful_widget(profiles_list, profiles_inner_area, &mut profiles_list_state);
+    // Drawn over the list, as its style would replace the text's color
+    if visible_profiles.is_empty() {
+        let text = match state.profiles.is_empty() {
+            true => "No profiles added",
+            false => "No matching profiles",
+        };
+        frame.render_widget(text.set_style(state.theme.placeholder), profiles_inner_area);
+    }
     // Drawn over the list, as its highlight style would replace the details' color
     let rows = profiles_inner_area.rows();
     let details: Vec<[String; 3]> = (visible_profiles.iter())
@@ -221,6 +221,11 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             sourceport.line(&state.theme, sourceport_inner_area.width as usize, None),
             sourceport_inner_area,
         );
+    } else {
+        frame.render_widget(
+            "No sourceport selected".set_style(state.theme.placeholder),
+            sourceport_inner_area,
+        );
     }
 
     let iwad_block = Block::bordered()
@@ -242,10 +247,12 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         state.theme.file_error
     };
     frame.render_widget(iwad_block, main_layout.iwad_area);
-    frame.render_widget(
-        ellipsize_path(&iwad_path, iwad_inner_area.width as usize).set_style(iwad_style),
-        iwad_inner_area,
-    );
+    let iwad_text = if iwad_path.is_empty() {
+        "No IWAD selected".set_style(state.theme.placeholder)
+    } else {
+        ellipsize_path(&iwad_path, iwad_inner_area.width as usize).set_style(iwad_style)
+    };
+    frame.render_widget(iwad_text, iwad_inner_area);
 
     let files_block = Block::bordered()
         .border_style(state.theme.block_border)
@@ -275,6 +282,12 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let mut files_list_state = ListState::default().with_selected(Some(state.active_file_idx));
     frame.render_widget(files_block, main_layout.files_area);
     frame.render_stateful_widget(files_list, files_inner_area, &mut files_list_state);
+    if active_profile.is_none_or(|p| p.files.is_empty()) {
+        frame.render_widget(
+            "No files added".set_style(state.theme.placeholder),
+            files_inner_area,
+        );
+    }
 
     let wrappers_block = Block::bordered()
         .border_style(state.theme.block_border)
@@ -1358,9 +1371,48 @@ mod tests {
         assert!(!screen.contains("Doom"), "{screen}");
 
         state.profile_filter_input = Some(TextInput::new("zzz"));
-        assert!(rendered(&state, 120, 40).contains("No matching profiles"));
+        let screen = rendered(&state, 120, 40);
+        assert!(screen.contains("No matching profiles"), "{screen}");
         for (width, height) in [(1, 1), (10, 5), (30, 12)] {
             rendered(&state, width, height);
+        }
+    }
+
+    #[test]
+    fn empty_sections_show_placeholders() {
+        let mut state = state_with_profiles(&["Doom"]);
+        for filter in ["", "zzz" /* No profile selected */] {
+            state.profile_filter = filter.into();
+            let screen = rendered(&state, 120, 40);
+            for text in [
+                "No sourceport selected",
+                "No IWAD selected",
+                "No files added",
+                "Select sourceport and IWAD first",
+            ] {
+                assert!(screen.contains(text), "{text} missing in:\n{screen}");
+            }
+        }
+    }
+
+    #[test]
+    fn empty_profile_list_shows_placeholder() {
+        let screen = rendered(&state_with_profiles(&[]), 120, 40);
+        assert!(screen.contains("No profiles added"), "{screen}");
+        assert!(!screen.contains("No matching profiles"), "{screen}");
+    }
+
+    #[test]
+    fn no_matching_profiles_has_placeholder_color() {
+        let mut state = state_with_profiles(&["Doom"]);
+        state.profile_filter = "zzz".into();
+        for theme_type in ThemeType::ALL {
+            state.theme = crate::theme::get_theme(theme_type);
+            let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+            terminal.draw(|f| render_main_screen(&state, f)).unwrap();
+            let cell = &terminal.backend().buffer()[(2, 2)];
+            assert_eq!(cell.symbol(), "N");
+            assert_eq!(Some(cell.fg), state.theme.placeholder.fg);
         }
     }
 }
