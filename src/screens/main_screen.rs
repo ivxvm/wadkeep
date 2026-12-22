@@ -1094,6 +1094,9 @@ fn run_profile_setup(state: &State, idx: usize) -> Result<(), String> {
     if let Err(e) = fs::create_dir_all(&work_dir) {
         warn!("Failed to create {work_dir:?}: {e}");
     }
+    if let Some(setup) = profile.sourceport.as_ref().and_then(Sourceport::setup) {
+        setup.ensure_executable();
+    }
     let status = cmd
         .spawn()
         .and_then(|mut child| child.wait())
@@ -1175,6 +1178,9 @@ pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), Strin
                 &state.demo_folder,
             );
         }
+    }
+    if let Some(sourceport) = &profile.sourceport {
+        sourceport.ensure_executable();
     }
     let status = cmd
         .spawn()

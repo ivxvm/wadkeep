@@ -1,10 +1,11 @@
-use log::warn;
+use log::{info, warn};
 use ratatui::{style::Styled, text::Line};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
-    fmt,
+    fmt, fs,
     hash::{Hash, Hasher},
+    io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -110,6 +111,21 @@ impl Sourceport {
             .and_then(|path| Path::new(path).extension())
             .map(|ext| ext.to_string_lossy().to_lowercase());
         matches!(extension.as_deref(), Some("exe" | "com" | "bat"))
+    }
+
+    /// Makes a native executable runnable, as downloaded AppImages usually aren't.
+    pub fn ensure_executable(&self) {
+        let Some(path) = self.executable_path() else {
+            return;
+        };
+        if self.is_windows_executable() {
+            return;
+        }
+        match add_exec_permission(Path::new(path)) {
+            Ok(true) => info!("Made {path:?} executable"),
+            Ok(false) => {}
+            Err(e) => warn!("Failed to make {path:?} executable: {e}"),
+        }
     }
 
     /// Leading argv: the executable itself, or `flatpak run <id>` in `work_dir`, granting
@@ -433,6 +449,27 @@ impl FlatpakApp {
 }
 
 /// Checks install dirs directly rather than spawning `flatpak`, as this runs on every render.
+/// Lets everyone who can read the file run it, unless its owner already can. Returns
+/// whether it was changed.
+#[cfg(unix)]
+fn add_exec_permission(path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = fs::metadata(path)?;
+    let mut permissions = metadata.permissions();
+    let mode = permissions.mode();
+    if !metadata.is_file() || mode & 0o100 != 0 {
+        return Ok(false);
+    }
+    permissions.set_mode(mode | 0o100 | (mode & 0o444) >> 2);
+    fs::set_permissions(path, permissions)?;
+    Ok(true)
+}
+
+#[cfg(not(unix))]
+fn add_exec_permission(_path: &Path) -> io::Result<bool> {
+    Ok(false)
+}
+
 fn is_flatpak_installed(id: &str) -> bool {
     flatpak_app_dir(id).is_some()
 }
@@ -643,6 +680,28 @@ mod tests {
         );
         assert!(!flatpak("org.zdoom.UZDoom", None).supports_demos());
         assert!(!flatpak("net.odamex.Odamex", None).supports_demos());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_executables_become_runnable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("wadkeep-exec-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        for (name, mode, expected) in [
+            ("woof.AppImage", 0o644, 0o755),
+            ("private", 0o600, 0o700),
+            ("runnable", 0o744, 0o744),
+            ("nugget-doom.exe", 0o644, 0o644),
+        ] {
+            let path = dir.join(name);
+            fs::write(&path, b"").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            Sourceport::Executable(path.display().to_string()).ensure_executable();
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, expected, "{name}");
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
