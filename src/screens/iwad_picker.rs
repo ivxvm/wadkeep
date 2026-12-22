@@ -105,7 +105,7 @@ pub fn render_iwad_picker_screen(state: &State, frame: &mut Frame) {
             let annotation = uses_annotation(*uses).unwrap_or_default();
             let width = max_width.saturating_sub(annotation.chars().count());
             let style = if fs::exists(iwad).unwrap_or(false) {
-                theme.file_primary
+                theme.file_secondary
             } else {
                 theme.file_error
             };

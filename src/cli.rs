@@ -149,7 +149,7 @@ const BOLD: &str = "1";
 const RED: &str = "31"; // file_error
 const HOTKEY: &str = "33"; // hotkey_fg, yellow
 const CYAN: &str = "36"; // wrapper_off
-const BLUE: &str = "34"; // file_primary
+const BLUE: &str = "34"; // file_secondary
 const MAGENTA: &str = "35"; // sourceport, proton_version
 const DARK_GRAY: &str = "90"; // proton_annotation, placeholder
 // Everything else follows cargo and its clap help:

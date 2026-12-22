@@ -60,9 +60,9 @@ pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
         let style = if !fs::exists(f).unwrap_or(false) {
             state.theme.file_error
         } else if active_profile.primary_file.as_ref() == Some(f) {
-            state.theme.file_secondary
-        } else {
             state.theme.file_primary
+        } else {
+            state.theme.file_secondary
         };
         ellipsize_path(f, path_width).set_style(style)
     }))

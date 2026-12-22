@@ -74,7 +74,7 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
         let mut spans = vec!["Type a map number".set_style(state.theme.placeholder)];
         if let Some(first) = state.warp_maps.first() {
             let label = map_label(state, first);
-            spans.push(format!("  {label}").set_style(state.theme.file_secondary));
+            spans.push(format!("  {label}").set_style(state.theme.file_primary));
         }
         Line::from(spans)
     };
@@ -92,7 +92,7 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
     } else {
         let (text, style) = match profile.warp.map(&state.warp_maps) {
             Some(map) if state.warp_maps.contains(&map) => {
-                (map_label(state, &map), state.theme.file_secondary)
+                (map_label(state, &map), state.theme.file_primary)
             }
             Some(map) => (format!("{map} not found"), state.theme.file_error),
             None => ("No such map".to_string(), state.theme.file_error),

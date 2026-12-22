@@ -157,7 +157,7 @@ pub fn render_demo_manager_screen(state: &State, frame: &mut Frame) {
             let mut spans = vec![
                 demo.stem()
                     .to_string()
-                    .set_style(file_style(&demo.path, state.theme.stat_secondary)),
+                    .set_style(file_style(&demo.path, state.theme.file_primary)),
             ];
             if !demo.has_default_name() {
                 let recorded_at = demo.recorded_at.format(DATE_FORMAT);
@@ -184,7 +184,7 @@ pub fn render_demo_manager_screen(state: &State, frame: &mut Frame) {
     let external_items: Vec<Item> = (profile.external_demos.iter().enumerate())
         .flat_map(|(i, path)| {
             let line = ellipsize_path(path, path_width)
-                .set_style(file_style(path, state.theme.file_primary));
+                .set_style(file_style(path, state.theme.sourceport));
             gap(i)
                 .into_iter()
                 .chain([(personal_count + i, Line::from(line))])

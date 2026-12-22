@@ -193,7 +193,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .and_then(|p| p.iwad.clone())
         .unwrap_or(String::new());
     let iwad_style = if fs::exists(&iwad_path).unwrap_or(false) {
-        state.theme.file_primary
+        state.theme.file_secondary
     } else {
         state.theme.file_error
     };
@@ -219,9 +219,9 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                 .and_then(|p| p.primary_file.as_ref())
                 .map_or(false, |pf| pf == &f)
             {
-                state.theme.file_secondary
-            } else {
                 state.theme.file_primary
+            } else {
+                state.theme.file_secondary
             }
         } else {
             state.theme.file_error
@@ -572,7 +572,7 @@ fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&P
         let stem = Path::new(path).file_stem().and_then(|s| s.to_str());
         Line::from(
             stem.unwrap_or(path)
-                .set_style(style(path, state.theme.file_secondary)),
+                .set_style(style(path, state.theme.sourceport)),
         )
     });
     frame.render_widget(List::new(personal.chain(external)), inner_area);
