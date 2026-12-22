@@ -5,27 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-22
 
 ### Added
 
+- Profile list shows each profile's sourceport, completed and total levels, and playtime, as space allows
 - Filter (F) shows only the profiles whose title contains the typed text
 - Complevel (Ctrl+L) and Skill (Ctrl+S) profile options. By default the complevel is the one the WAD declares when recording, or MBF21 if it doesn't
 - Longtics (Ctrl+T) profile option records demos with full turning precision. By default it's on when that doesn't change the demo format, as with MBF21 in dsda-doom
+- Sessions can be selected and deleted (X) on the levelstat screen
+- Empty main page sections show placeholders
+- `wadkeep info` prints complevel, skill and longtics
 
 ### Changed
 
-- Wrappers are now Profile options and use Ctrl: Umu-Run (Ctrl+U), Prime-Run (Ctrl+P), Mangohud (Ctrl+H)
-- Options are now Global options
+- "Wrappers" are now "Profile options" and use Ctrl: Umu-Run (Ctrl+U), Prime-Run (Ctrl+P), Mangohud (Ctrl+H) instead of U, P and M
+- "Options" are now "Global options"
 - Screenshot and demo folders of a profile are renamed along with it, including when its automatic title changes
 - Profile titles are unique: automatic ones get a number, such as `Vanilla Doom 2 (2)`, and a taken title or folder name is refused
-- Changing the sourceport to one that isn't a Windows executable turns Umu-Run off
+- Changing the sourceport to one that isn't a Windows executable turns Umu-Run off, and the CLI asks for Proton only for Windows executables
 - Native sourceports without the executable permission, such as freshly downloaded AppImages, get it when run
 - Main page sections that don't fit on the F2 page either move to F3 and further pages
+- Sessions shorter than a minute aren't added to levelstat, unless they completed a level or recorded a demo
+- Levelstat sessions with no completed levels are greyed out instead of labelled
+- Adjusted colors of files and demos
 
 ### Fixed
 
 - Recording failed in dsda-doom, Woof 16 and Nugget Doom 6, which need a complevel and a skill for it
+- Without any profiles, color scheme and profile ordering couldn't be changed, and choosing a screenshot or demo folder crashed
 
 ## [1.1.0] - 2026-12-21
 

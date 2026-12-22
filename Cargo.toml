@@ -1,6 +1,6 @@
 [package]
 name = "wadkeep"
-version = "1.1.0"
+version = "1.2.0"
 description = "Terminal-based profile organizer and launcher for Doom engine games (Doom, Heretic, Hexen, etc.)"
 authors = ["ivxvm <ivxvm@protonmail.com>"]
 license = "GPL-3.0-or-later"
