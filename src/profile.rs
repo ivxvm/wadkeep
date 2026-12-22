@@ -11,10 +11,13 @@ use std::{
 use uuid::Uuid;
 
 use crate::{
+    complevel::{
+        Complevel, complevel_arg, complevel_from_arg, has_fixed_complevel, read_wad_complevel,
+    },
     demos::{Demo, RECORD_NAME},
     levelstat::{LevelstatSession, levelstat_map},
-    sourceport::Sourceport,
-    warp::{WarpOptions, is_map_lump, read_wad_maps, wad_maps, warp_args},
+    sourceport::{Longtics, Sourceport},
+    warp::{DEFAULT_SKILL, WarpOptions, is_map_lump, read_wad_maps, wad_maps, warp_args},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -76,6 +79,13 @@ pub struct Profile {
     pub last_played: Option<DateTime<Local>>,
     pub total_playtime: Duration,
     pub last_session_playtime: Duration,
+    /// `None` leaves it to the port, or to `wad_complevel` when recording
+    pub complevel: Option<Complevel>,
+    /// `None` leaves it to the port, or is `DEFAULT_SKILL` when recording needs one.
+    /// The warp screen has its own.
+    pub skill: Option<u8>,
+    /// Passes `-longtics` when recording; `None` does so if it doesn't change the demo format
+    pub longtics: Option<bool>,
     pub mangohud_mode: Option<WrapperMode>,
     pub primerun_mode: Option<WrapperMode>,
     pub umu_protonpath: Option<String>,
@@ -95,6 +105,9 @@ pub struct Profile {
     pub primary_file: Option<String>,
     #[serde(skip)]
     pub primary_wad: Option<Wad>,
+    /// The one the WADs declare to be made for
+    #[serde(skip)]
+    pub wad_complevel: Option<Complevel>,
     #[serde(skip)]
     pub is_initialized: bool,
 }
@@ -125,6 +138,8 @@ impl Profile {
             (Some(_), None) => Vec::new(),
             _ => self.warp_maps().1,
         };
+        self.wad_complevel =
+            read_wad_complevel(self.iwad.iter().chain(&self.files).map(String::as_str));
         self.is_initialized = true;
     }
 
@@ -180,13 +195,26 @@ impl Profile {
         let has_extra_arg = |arg: &str| extra_args.iter().any(|a| a == arg);
         match launch {
             Launch::Play { record, warp } => {
+                let records = record && sourceport.supports_demos();
+                if let Some(complevel) = self.launch_complevel(record)
+                    && extra_complevel(&extra_args).is_none()
+                {
+                    argv.extend(["-complevel".into(), complevel_arg(complevel, iwad).into()]);
+                }
                 if let Some(WarpTo { map, skill }) = warp {
                     argv.extend(warp_args(map, skill));
+                } else if let Some(skill) = self.launch_skill(record)
+                    && extra_skill(&extra_args).is_none()
+                {
+                    argv.extend(["-skill".into(), skill.to_string()]);
                 }
                 if sourceport.supports_levelstat() && !has_extra_arg("-levelstat") {
                     argv.push("-levelstat".into());
                 }
-                if record && sourceport.supports_demos() && !has_extra_arg("-record") {
+                if records && self.launch_longtics() && extra_longtics(&extra_args).is_none() {
+                    argv.push("-longtics".into());
+                }
+                if records && !has_extra_arg("-record") {
                     argv.extend(["-record".into(), RECORD_NAME.into()]);
                 }
             }
@@ -267,6 +295,69 @@ impl Profile {
         (self.sourceport.as_ref()).is_some_and(Sourceport::supports_levelstat)
     }
 
+    fn recording_needs_complevel_and_skill(&self) -> bool {
+        (self.sourceport.as_ref()).is_some_and(Sourceport::records_only_with_complevel_and_skill)
+    }
+
+    /// The complevel to launch with, `None` if it's left to the port. Extra args may override it.
+    pub fn launch_complevel(&self, record: bool) -> Option<Complevel> {
+        if !self.supports_complevel() {
+            return None;
+        }
+        self.usable_complevel().or_else(|| {
+            // MBF21 is these ports' own default outside recording
+            (record && self.recording_needs_complevel_and_skill())
+                .then(|| self.wad_complevel.unwrap_or(Complevel::Mbf21))
+        })
+    }
+
+    /// Choices for `complevel` that the sourceport knows.
+    pub fn complevel_choices(&self) -> Vec<Option<Complevel>> {
+        let has_mbf21 = (self.sourceport.as_ref()).is_some_and(Sourceport::supports_mbf21);
+        (Complevel::ALL.into_iter())
+            .filter(|&c| has_mbf21 || c != Some(Complevel::Mbf21))
+            .collect()
+    }
+
+    /// The chosen `complevel`, unless it was chosen for a sourceport that knows more of them.
+    pub fn usable_complevel(&self) -> Option<Complevel> {
+        (self.complevel).filter(|&c| self.complevel_choices().contains(&Some(c)))
+    }
+
+    /// What `-longtics` would do in a recording of the profile.
+    pub fn longtics_support(&self) -> Longtics {
+        let Some(sourceport) = self.sourceport.as_ref().filter(|s| s.supports_demos()) else {
+            return Longtics::Unsupported;
+        };
+        let extra_args = self.extra_args_list();
+        let complevel = match extra_complevel(&extra_args) {
+            Some(arg) if self.supports_complevel() => {
+                arg.split_whitespace().nth(1).and_then(complevel_from_arg)
+            }
+            _ => self.launch_complevel(true),
+        };
+        sourceport.longtics(complevel, extra_args.iter().any(|a| a == "-vanilla"))
+    }
+
+    /// Whether to record with `-longtics`. Extra args may override it.
+    pub fn launch_longtics(&self) -> bool {
+        match self.longtics_support() {
+            Longtics::Optional { extends_format } => self.longtics.unwrap_or(!extends_format),
+            Longtics::Always | Longtics::Unsupported => false,
+        }
+    }
+
+    /// Like `launch_complevel`, for the skill of a launch without a warp.
+    pub fn launch_skill(&self, record: bool) -> Option<u8> {
+        let needs_skill = record && self.recording_needs_complevel_and_skill();
+        self.skill.or(needs_skill.then_some(DEFAULT_SKILL))
+    }
+
+    pub fn supports_complevel(&self) -> bool {
+        (self.sourceport.as_ref()).is_some_and(Sourceport::supports_complevel)
+            && !self.iwad.as_deref().is_some_and(has_fixed_complevel)
+    }
+
     pub fn supports_demos(&self) -> bool {
         (self.sourceport.as_ref()).is_some_and(Sourceport::supports_demos)
     }
@@ -337,6 +428,40 @@ impl Profile {
                 .join(" ")
         });
     }
+}
+
+/// `-complevel` in the extra args, as text: "-complevel 9".
+pub fn extra_complevel(extra_args: &[String]) -> Option<String> {
+    let idx = (extra_args.iter()).position(|a| ["-complevel", "-cl"].contains(&a.as_str()))?;
+    Some(
+        extra_args[idx..]
+            .iter()
+            .take(2)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+/// "-longtics" or "-shorttics", if in the extra args.
+pub fn extra_longtics(extra_args: &[String]) -> Option<String> {
+    (extra_args.iter())
+        .find(|a| ["-longtics", "-shorttics"].contains(&a.as_str()))
+        .cloned()
+}
+
+/// Skill argument in the extra args, as text: "-skill 4" or "-uv".
+pub fn extra_skill(extra_args: &[String]) -> Option<String> {
+    let idx = (extra_args.iter()).position(|a| ["-skill", "-uv", "-nm"].contains(&a.as_str()))?;
+    let len = if extra_args[idx] == "-skill" { 2 } else { 1 };
+    Some(
+        extra_args[idx..]
+            .iter()
+            .take(len)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 fn split_args(input: &str) -> Vec<String> {
@@ -436,6 +561,105 @@ mod tests {
         assert_eq!(profile.level_progress(), Some((2, 3)));
         profile.maps.clear();
         assert_eq!(profile.level_progress(), None);
+    }
+
+    #[test]
+    fn complevel_and_skill_args() {
+        let args = |profile: &Profile, record, warp| {
+            let launch = Launch::Play { record, warp };
+            let cmd = profile.build_cmd(Path::new("/p"), true, launch).unwrap();
+            let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
+            let kept = args.iter().skip_while(|a| !a.ends_with(".wad")).skip(1);
+            kept.filter(|a| *a != "-levelstat")
+                .map(|a| a.to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let mut profile = Profile {
+            sourceport: Some(Sourceport::Executable("/usr/bin/dsda-doom".into())),
+            iwad: Some("/g/doom2.wad".into()),
+            ..Default::default()
+        };
+        assert_eq!(args(&profile, false, None), "");
+        assert_eq!(
+            args(&profile, true, None),
+            "-complevel 21 -skill 4 -longtics -record demo"
+        );
+        profile.wad_complevel = Some(Complevel::Boom);
+        let warp = Some(WarpTo {
+            map: "MAP07",
+            skill: 3,
+        });
+        assert_eq!(
+            args(&profile, true, warp),
+            "-complevel 9 -warp 7 -skill 3 -record demo"
+        );
+        profile.complevel = Some(Complevel::Vanilla);
+        profile.skill = Some(5);
+        assert_eq!(args(&profile, false, None), "-complevel 2 -skill 5");
+        profile.set_extra_args("-cl 11 -uv");
+        assert_eq!(args(&profile, true, None), "-record demo -cl 11 -uv");
+
+        profile.extra_args = None;
+        profile.iwad = Some("/g/heretic.wad".into());
+        assert_eq!(args(&profile, true, None), "-skill 5 -record demo");
+        profile.sourceport = Some(Sourceport::Executable("/usr/bin/crispy-doom".into()));
+        profile.iwad = Some("/g/doom2.wad".into());
+        profile.skill = None;
+        assert_eq!(args(&profile, true, None), "-record demo");
+    }
+
+    #[test]
+    fn longtics() {
+        let mut profile = Profile {
+            iwad: Some("/g/doom2.wad".into()),
+            ..Default::default()
+        };
+        let mut support = |port: &str, complevel, extra_args: &str| {
+            profile.sourceport = Some(Sourceport::Executable(format!("/usr/bin/{port}")));
+            profile.complevel = complevel;
+            profile.set_extra_args(extra_args);
+            (profile.longtics_support(), profile.launch_longtics())
+        };
+        let same_format = Longtics::Optional {
+            extends_format: false,
+        };
+        let extends_format = Longtics::Optional {
+            extends_format: true,
+        };
+        let (vanilla, boom, mbf21) = (
+            Some(Complevel::Vanilla),
+            Some(Complevel::Boom),
+            Some(Complevel::Mbf21),
+        );
+        for (port, complevel, extra_args, expected) in [
+            ("dsda-doom", None, "", (same_format, true)),
+            ("dsda-doom", vanilla, "", (extends_format, false)),
+            ("dsda-doom", boom, "", (Longtics::Unsupported, false)),
+            ("dsda-doom", None, "-cl 9", (Longtics::Unsupported, false)),
+            ("woof", mbf21, "", (Longtics::Always, false)),
+            ("nugget-doom", vanilla, "", (extends_format, false)),
+            ("prboom-plus", None, "", (Longtics::Always, false)),
+            ("prboom-plus", mbf21, "", (Longtics::Always, false)),
+            ("crispy-heretic", None, "", (extends_format, false)),
+            ("eternity", None, "", (Longtics::Always, false)),
+            ("eternity", None, "-vanilla", (extends_format, false)),
+            ("uzdoom", None, "", (Longtics::Unsupported, false)),
+        ] {
+            assert_eq!(
+                support(port, complevel, extra_args),
+                expected,
+                "{port} {complevel:?} {extra_args}"
+            );
+        }
+
+        profile.longtics = Some(true);
+        profile.sourceport = Some(Sourceport::Executable("/usr/bin/crispy-doom".into()));
+        assert!(profile.launch_longtics());
+        profile.sourceport = Some(Sourceport::Executable("/usr/bin/dsda-doom".into()));
+        profile.iwad = Some("/g/heretic.wad".into());
+        assert_eq!(profile.longtics_support(), Longtics::Unsupported);
+        assert!(!profile.launch_longtics());
     }
 
     #[test]

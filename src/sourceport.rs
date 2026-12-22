@@ -10,10 +10,22 @@ use std::{
 };
 
 use crate::{
+    complevel::Complevel,
     helpers::{ellipsize_path, natural_cmp},
     screenshots::get_screenshots_folder,
     theme::Theme,
 };
+
+/// What `-longtics`, turning at full precision, does when recording a demo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Longtics {
+    /// Turning is always rounded to about 1.4 degrees
+    Unsupported,
+    /// Turning is precise without the argument
+    Always,
+    /// `extends_format` if it gives a demo that not every port plays
+    Optional { extends_format: bool },
+}
 
 /// Untagged so configs storing a plain path string still load as `Executable`.
 /// Equality and hashing ignore a flatpak's `name`, which is only for display.
@@ -159,6 +171,55 @@ impl Sourceport {
     }
 
     /// Lowercase executable file name, or a flatpak's command or app id, for matching ports by name.
+    /// Whether the port takes `-complevel`.
+    pub fn supports_complevel(&self) -> bool {
+        const PORTS: [&str; 4] = ["dsda-doom", "prboom", "woof", "nugget-doom"];
+        let name = self.port_name();
+        PORTS.iter().any(|port| name.contains(port))
+    }
+
+    /// Whether the port, in some versions, refuses to record without `-complevel` and `-skill`.
+    pub fn records_only_with_complevel_and_skill(&self) -> bool {
+        const PORTS: [&str; 3] = ["dsda-doom", "woof", "nugget-doom"];
+        let name = self.port_name();
+        PORTS.iter().any(|port| name.contains(port))
+    }
+
+    /// `complevel` is the one to record with, `None` if it's left to the port or fixed.
+    pub fn longtics(&self, complevel: Option<Complevel>, vanilla_arg: bool) -> Longtics {
+        const EXTENDS_FORMAT: Longtics = Longtics::Optional {
+            extends_format: true,
+        };
+        let name = self.port_name();
+        let is = |port: &str| name.contains(port);
+        let is_vanilla = complevel == Some(Complevel::Vanilla);
+        let is_mbf21 = complevel == Some(Complevel::Mbf21);
+        if is("crispy") || is("chocolate") {
+            EXTENDS_FORMAT
+        } else if is("eternity") {
+            match vanilla_arg {
+                true => EXTENDS_FORMAT,
+                false => Longtics::Always,
+            }
+        } else if self.supports_complevel() && is_vanilla {
+            EXTENDS_FORMAT
+        } else if is("dsda-doom") && is_mbf21 {
+            Longtics::Optional {
+                extends_format: false,
+            }
+        } else if (is("woof") || is("nugget-doom")) && is_mbf21 {
+            Longtics::Always
+        } else if is("prboom") && complevel.is_none() {
+            Longtics::Always // By default it records in its own format
+        } else {
+            Longtics::Unsupported
+        }
+    }
+
+    pub fn supports_mbf21(&self) -> bool {
+        self.supports_complevel() && !self.port_name().contains("prboom")
+    }
+
     fn port_name(&self) -> String {
         match self {
             Sourceport::Executable(path) => Path::new(path)

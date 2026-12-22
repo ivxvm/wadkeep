@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Filter (F) shows only the profiles whose title contains the typed text
+- Complevel (Ctrl+L) and Skill (Ctrl+S) profile options. By default the complevel is the one the WAD declares when recording, or MBF21 if it doesn't
+- Longtics (Ctrl+T) profile option records demos with full turning precision. By default it's on when that doesn't change the demo format, as with MBF21 in dsda-doom
+
+### Changed
+
+- Wrappers are now Profile options and use Ctrl: Umu-Run (Ctrl+U), Prime-Run (Ctrl+P), Mangohud (Ctrl+H)
+- Options are now Global options
+
+### Fixed
+
+- Recording failed in dsda-doom, Woof 16 and Nugget Doom 6, which need a complevel and a skill for it
 
 ## [1.1.0] - 2026-12-21
 

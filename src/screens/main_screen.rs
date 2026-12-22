@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::{
     State,
+    complevel::complevel_name,
     components::confirmation::{Confirmation, render_confirmation},
     components::file_explorer::cd_to_path_or_home,
     components::hints::{border_hints, hint_spans, render_hints, split_off_hints},
@@ -29,7 +30,10 @@ use crate::{
     demos::{Demo, demo_name, recorded_demos, save_demo_file, write_levelstat},
     helpers::{cycle, ellipsize_path, init_terminal, restore_terminal, wrap_index_offset},
     levelstat::{LevelstatSession, clear_levelstat, fitting_sessions, read_levelstat},
-    profile::{Launch, Profile, ProfileSorting, WarpTo, WrapperMode},
+    profile::{
+        Launch, Profile, ProfileSorting, WarpTo, WrapperMode, extra_complevel, extra_longtics,
+        extra_skill,
+    },
     screens::Screen,
     screens::about_screen::open_about_screen,
     screens::demo_manager::open_demo_manager,
@@ -38,10 +42,11 @@ use crate::{
     screens::main_layout::{MainLayout, SECTION_CHROME},
     screens::proton_picker::find_installed_proton_runners,
     screens::sourceport_picker::open_sourceport_picker,
-    screens::warp_screen::open_warp_screen,
+    screens::warp_screen::{open_warp_screen, skill_label},
     screenshots::*,
-    sourceport::Sourceport,
+    sourceport::{Longtics, Sourceport},
     theme::{Theme, ThemeType},
+    warp::SKILLS,
 };
 
 pub const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
@@ -289,17 +294,56 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         );
     }
 
-    let wrappers_block = Block::bordered()
+    let complevel_style = match active_profile {
+        Some(p) if !p.supports_complevel() => state.theme.placeholder,
+        Some(p) if p.usable_complevel().is_some() => state.theme.wrapper_on,
+        _ => state.theme.file_secondary,
+    };
+    let complevel = active_profile
+        .map_or("Auto".into(), complevel_label)
+        .set_style(complevel_style);
+    let skill_style = match active_profile.and_then(|p| p.skill) {
+        Some(_) => state.theme.wrapper_on,
+        None => state.theme.file_secondary,
+    };
+    let skill = active_profile
+        .map_or("Auto".into(), launch_skill_label)
+        .set_style(skill_style);
+    let longtics_style = match active_profile.map(|p| (p.longtics_support(), p.longtics)) {
+        Some((Longtics::Unsupported | Longtics::Always, _)) => state.theme.placeholder,
+        Some((_, Some(true))) => state.theme.wrapper_on,
+        Some((_, Some(false))) => state.theme.wrapper_off,
+        _ => state.theme.file_secondary,
+    };
+    let longtics = active_profile
+        .map_or("Auto".into(), longtics_label)
+        .set_style(longtics_style);
+    let profile_options_block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " Wrappers ".set_style(state.theme.block_header),
+            " Profile options ".set_style(state.theme.block_header),
         ]));
-    frame.render_widget(&wrappers_block, main_layout.wrappers_area);
+    frame.render_widget(&profile_options_block, main_layout.profile_options_area);
     frame.render_widget(
         List::new(vec![
             Line::from(vec![
-                "U: ".fg(state.theme.hotkey_fg),
+                "Ctrl+L: ".fg(state.theme.hotkey_fg),
+                "Complevel: ".into(),
+                complevel,
+            ]),
+            Line::from(vec![
+                "Ctrl+S: ".fg(state.theme.hotkey_fg),
+                "Skill:     ".into(),
+                skill,
+            ]),
+            Line::from(vec![
+                "Ctrl+T: ".fg(state.theme.hotkey_fg),
+                "Longtics:  ".into(),
+                longtics,
+            ]),
+            Line::from(vec![
+                "Ctrl+U: ".fg(state.theme.hotkey_fg),
                 "Umu-Run:   ".into(),
                 active_profile
                     .and_then(|p| p.umu_protonpath.as_ref())
@@ -314,7 +358,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                     }),
             ]),
             Line::from(vec![
-                "P: ".fg(state.theme.hotkey_fg),
+                "Ctrl+P: ".fg(state.theme.hotkey_fg),
                 "Prime-Run: ".into(),
                 active_profile
                     .and_then(|p| {
@@ -324,7 +368,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                     .unwrap_or("No".set_style(state.theme.wrapper_off)),
             ]),
             Line::from(vec![
-                "M: ".fg(state.theme.hotkey_fg),
+                "Ctrl+H: ".fg(state.theme.hotkey_fg),
                 "Mangohud:  ".into(),
                 active_profile
                     .and_then(|p| {
@@ -334,7 +378,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
                     .unwrap_or("No".set_style(state.theme.wrapper_off)),
             ]),
         ]),
-        wrappers_block.inner(main_layout.wrappers_area),
+        profile_options_block.inner(main_layout.profile_options_area),
     );
     let levelstat_height =
         (main_layout.levelstat_area).map_or(0, |a| a.height.saturating_sub(SECTION_CHROME));
@@ -428,14 +472,14 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         state.extra_args_input.is_some(),
     );
 
-    let options_block = Block::bordered()
+    let global_options_block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " Options ".set_style(state.theme.block_header),
+            " Global options ".set_style(state.theme.block_header),
         ]));
-    frame.render_widget(&options_block, main_layout.options_area);
-    let options_inner_area = options_block.inner(main_layout.options_area);
+    frame.render_widget(&global_options_block, main_layout.global_options_area);
+    let global_options_inner_area = global_options_block.inner(main_layout.global_options_area);
     let full_labels = [
         "Color scheme:      ",
         "Profile ordering:  ",
@@ -445,8 +489,8 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let short_labels = ["Colors: ", "Order:  ", "Shots:  ", "Demos:  "];
     // With short labels, the last resort, a folder too long even as `.../name` shows as `...`
     let folder_line = |key: &'static str, label: &'static str, folder: &str, last_resort: bool| {
-        let width =
-            (options_inner_area.width as usize).saturating_sub(key.len() + label.chars().count());
+        let width = (global_options_inner_area.width as usize)
+            .saturating_sub(key.len() + label.chars().count());
         let value = if folder.is_empty() {
             "Not set".set_style(state.theme.wrapper_off)
         } else {
@@ -489,13 +533,63 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let full_lines = option_lines(full_labels, false);
     let fits = full_lines
         .iter()
-        .all(|line| line.width() <= options_inner_area.width as usize);
+        .all(|line| line.width() <= global_options_inner_area.width as usize);
     let lines = if fits {
         full_lines
     } else {
         option_lines(short_labels, true)
     };
-    frame.render_widget(List::new(lines), options_inner_area);
+    frame.render_widget(List::new(lines), global_options_inner_area);
+}
+
+/// What a launch passes: "Boom", "Auto (Boom)" if chosen automatically, just "Auto" if
+/// nothing is passed, or the extra args' own argument.
+pub fn complevel_label(profile: &Profile) -> String {
+    if let Some(arg) = extra_complevel(&profile.extra_args_list()) {
+        return format!("{arg} (extra args)");
+    }
+    if !profile.supports_complevel() {
+        return "Not supported".to_string();
+    }
+    let passed = profile
+        .launch_complevel(profile.recording)
+        .map(complevel_name);
+    match (passed, profile.usable_complevel()) {
+        (Some(name), Some(_)) => name.to_string(),
+        (Some(name), None) => format!("Auto ({name})"),
+        (None, _) => "Auto".to_string(),
+    }
+}
+
+/// Like `complevel_label`: "4: Ultra-Violence", "Auto (4: Ultra-Violence)" or "Auto".
+pub fn launch_skill_label(profile: &Profile) -> String {
+    if let Some(arg) = extra_skill(&profile.extra_args_list()) {
+        return format!("{arg} (extra args)");
+    }
+    let passed = (profile.launch_skill(profile.recording)).map(|s| skill_label(profile, s));
+    match (passed, profile.skill) {
+        (Some(label), Some(_)) => label,
+        (Some(label), None) => format!("Auto ({label})"),
+        (None, _) => "Auto".to_string(),
+    }
+}
+
+/// Like `complevel_label`: "On", "Off", "Auto (On)" or "Auto".
+pub fn longtics_label(profile: &Profile) -> String {
+    if let Some(arg) = extra_longtics(&profile.extra_args_list()) {
+        return format!("{arg} (extra args)");
+    }
+    let label = match (profile.longtics_support(), profile.longtics) {
+        (Longtics::Unsupported, _) => "Not supported",
+        (Longtics::Always, _) => "Always on",
+        (Longtics::Optional { .. }, Some(true)) => "On",
+        (Longtics::Optional { .. }, Some(false)) => "Off",
+        (Longtics::Optional { .. }, None) => match profile.recording && profile.launch_longtics() {
+            true => "Auto (On)",
+            false => "Auto",
+        },
+    };
+    label.to_string()
 }
 
 /// Bottom hints, none during a confirmation, which takes their place.
@@ -738,6 +832,7 @@ pub fn handle_main_screen_event(
                 let mut active_profile = (state.profiles.get_mut(state.active_profile_idx))
                     .filter(|p| matches_filter(p, &state.profile_filter));
                 let has_active_profile = active_profile.is_some();
+                let is_ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
                     KeyCode::Char('/') => open_about_screen(state),
@@ -761,6 +856,54 @@ pub fn handle_main_screen_event(
                             handle_profile_swap(&mut state, 1);
                         } else {
                             handle_profile_nav(&mut state, 1);
+                        }
+                    }
+                    KeyCode::Char('l') if is_ctrl => {
+                        if let Some(profile) = active_profile.filter(|p| p.supports_complevel()) {
+                            profile.complevel =
+ cycle(&profile.complevel_choices(), profile.complevel);
+                        }
+                    }
+                    KeyCode::Char('s') if is_ctrl => {
+                        if let Some(profile) = active_profile {
+                            let skills: Vec<_> =
+                                std::iter::once(None).chain(SKILLS.map(Some)).collect();
+                            profile.skill = cycle(&skills, profile.skill);
+                        }
+                    }
+                    KeyCode::Char('t') if is_ctrl => {
+                        if let Some(profile) = active_profile
+                            && matches!(profile.longtics_support(), Longtics::Optional { .. })
+                        {
+                            profile.longtics =
+                                cycle(&[None, Some(true), Some(false)], profile.longtics);
+                        }
+                    }
+                    KeyCode::Char('u') if is_ctrl && has_active_profile => {
+                        state.proton_runners = find_installed_proton_runners();
+                        if let Some(profile) = &active_profile {
+                            state.active_proton_idx = state
+                                .proton_runners
+                                .iter()
+                                .enumerate()
+                                .find(|(_, r)| {
+                                    profile
+                                        .umu_protonpath
+                                        .as_ref()
+                                        .map_or(false, |p| r.path == Path::new(p))
+                                })
+                                .map_or(0, |(i, _)| i);
+                        }
+                        state.active_screen = Screen::ProtonPicker;
+                    }
+                    KeyCode::Char('p') if is_ctrl && has_active_profile => {
+                        if let Some(profile) = &mut active_profile {
+                            profile.primerun_mode = cycle(&WrapperMode::ALL, profile.primerun_mode);
+                        }
+                    }
+                    KeyCode::Char('h') /* Ctrl+M is Enter in many terminals */ if is_ctrl && has_active_profile => {
+                        if let Some(profile) = &mut active_profile {
+                            profile.mangohud_mode = cycle(&WrapperMode::ALL, profile.mangohud_mode);
                         }
                     }
                     KeyCode::Enter => {
@@ -833,23 +976,6 @@ pub fn handle_main_screen_event(
                     KeyCode::Char('3') if has_active_profile => {
                         state.active_screen = Screen::FileManager;
                     }
-                    KeyCode::Char('u') if has_active_profile => {
-                        state.proton_runners = find_installed_proton_runners();
-                        if let Some(profile) = &active_profile {
-                            state.active_proton_idx = state
-                                .proton_runners
-                                .iter()
-                                .enumerate()
-                                .find(|(_, r)| {
-                                    profile
-                                        .umu_protonpath
-                                        .as_ref()
-                                        .map_or(false, |p| r.path == Path::new(p))
-                                })
-                                .map_or(0, |(i, _)| i);
-                        }
-                        state.active_screen = Screen::ProtonPicker;
-                    }
                     KeyCode::Char('e') if has_active_profile => {
                         if let Some(profile) = &active_profile {
                             let extra_args = profile.extra_args.clone().unwrap_or_default();
@@ -875,16 +1001,6 @@ pub fn handle_main_screen_event(
                                     .set_text(format!("{:?}", cmd))
                                     .unwrap();
                             }
-                        }
-                    }
-                    KeyCode::Char('m') if has_active_profile => {
-                        if let Some(profile) = &mut active_profile {
-                            profile.mangohud_mode = cycle(&WrapperMode::ALL, profile.mangohud_mode);
-                        }
-                    }
-                    KeyCode::Char('p') if has_active_profile => {
-                        if let Some(profile) = &mut active_profile {
-                            profile.primerun_mode = cycle(&WrapperMode::ALL, profile.primerun_mode);
                         }
                     }
                     KeyCode::Char('s') if k.modifiers.contains(KeyModifiers::ALT) => {
@@ -1308,6 +1424,7 @@ pub fn format_playtime(duration: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::complevel::Complevel;
     use ratatui::{Terminal, backend::TestBackend};
 
     fn state_with_profiles(titles: &[&str]) -> State {
@@ -1392,6 +1509,39 @@ mod tests {
                 assert!(screen.contains(text), "{text} missing in:\n{screen}");
             }
         }
+    }
+
+    #[test]
+    fn profile_options_show_complevel_and_skill() {
+        let mut state = state_with_profiles(&["Doom"]);
+        let profile = &mut state.profiles[0];
+        profile.sourceport = Some(Sourceport::Executable("/usr/bin/dsda-doom".into()));
+        let screen = rendered(&state, 120, 40);
+        assert!(screen.contains("Ctrl+L: Complevel: Auto  "), "{screen}");
+        assert!(screen.contains("Ctrl+S: Skill:     Auto  "), "{screen}");
+
+        state.profiles[0].recording = true;
+        let screen = rendered(&state, 120, 40);
+        assert!(screen.contains("Complevel: Auto (MBF21)"), "{screen}");
+        assert!(screen.contains("Ctrl+T: Longtics:  Auto (On)"), "{screen}");
+        assert!(screen.contains("Auto (4: Ultra-Violence)"), "{screen}");
+        state.profiles[0].wad_complevel = Some(Complevel::Boom);
+        assert_eq!(complevel_label(&state.profiles[0]), "Auto (Boom)");
+
+        state.profiles[0].set_extra_args("-cl 11 -uv");
+        assert_eq!(complevel_label(&state.profiles[0]), "-cl 11 (extra args)");
+        assert_eq!(launch_skill_label(&state.profiles[0]), "-uv (extra args)");
+        state.profiles[0].extra_args = None;
+
+        state.profiles[0].complevel = Some(Complevel::Mbf21);
+        state.profiles[0].skill = Some(4);
+        let screen = rendered(&state, 120, 40);
+        assert!(screen.contains("Complevel: MBF21"), "{screen}");
+        assert!(screen.contains("4: Ultra-Violence"), "{screen}");
+
+        state.profiles[0].iwad = Some("/g/heretic.wad".into());
+        let screen = rendered(&state, 120, 40);
+        assert!(screen.contains("Complevel: Not supported"), "{screen}");
     }
 
     #[test]

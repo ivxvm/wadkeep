@@ -13,6 +13,7 @@ use std::{
 };
 
 mod cli;
+mod complevel;
 mod components;
 mod demos;
 mod helpers;

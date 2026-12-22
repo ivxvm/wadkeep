@@ -43,7 +43,7 @@ fn map_label(state: &State, map: &str) -> String {
     }
 }
 
-fn skill_label(profile: &Profile, skill: u8) -> String {
+pub fn skill_label(profile: &Profile, skill: u8) -> String {
     match skill_name(skill, profile.iwad.as_deref()) {
         Some(name) => format!("{skill}: {name}"),
         None => skill.to_string(),

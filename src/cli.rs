@@ -12,8 +12,9 @@ use crate::{
     screens::{
         iwad_picker::collect_profile_iwads,
         main_screen::{
-            IGNORED_PROTON_WARNING, Run, STATS_DATE_FORMAT, create_new_profile, format_playtime,
-            needs_sourceport_and_iwad, play_profile,
+            IGNORED_PROTON_WARNING, Run, STATS_DATE_FORMAT, complevel_label, create_new_profile,
+            format_playtime, launch_skill_label, longtics_label, needs_sourceport_and_iwad,
+            play_profile,
         },
         proton_picker::find_installed_proton_runners,
         sourceport_picker::collect_profile_sourceports,
@@ -636,7 +637,7 @@ fn print_profile_info(profile: &Profile) {
 
     let extra = extra_args(profile).unwrap_or_else(|| "None".into());
     println!("{} {extra}", key("extra args"));
-    println!("{}", key("wrappers"));
+    println!("{}", key("profile options"));
     let wrapper_mode = |mode: Option<WrapperMode>| mode.map_or("No".into(), |m| m.to_string());
     let proton = match &profile.umu_protonpath {
         Some(path) => {
@@ -653,6 +654,9 @@ fn print_profile_info(profile: &Profile) {
         None => "No".into(),
     };
     print_values(&[
+        ("complevel", complevel_label(profile)),
+        ("skill", launch_skill_label(profile)),
+        ("longtics", longtics_label(profile)),
         ("umu-run", proton),
         ("prime-run", wrapper_mode(profile.primerun_mode)),
         ("mangohud", wrapper_mode(profile.mangohud_mode)),

@@ -7,6 +7,7 @@ static MAP_LUMP_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(MAP\d\d|E\dM\d)$").unwrap());
 static EPISODE_MAP_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^E(\d)M(\d)$").unwrap());
 
+pub const DEFAULT_SKILL: u8 = 4; // Ultra-Violence, what most runs are played on
 pub const SKILLS: std::ops::RangeInclusive<u8> = 1..=5;
 /// Digits typed for a map: "15" is MAP15, or E1M5 in episodic games
 pub const MAX_INPUT_LEN: usize = 2;
@@ -23,7 +24,7 @@ impl Default for WarpOptions {
     fn default() -> Self {
         Self {
             input: String::new(),
-            skill: 4, // Ultra-Violence, what most runs are played on
+            skill: DEFAULT_SKILL,
         }
     }
 }
