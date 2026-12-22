@@ -24,8 +24,8 @@ pub fn open_levelstat_screen(state: &mut State) {
     state.active_screen = Screen::Levelstat;
 }
 
-/// Each session as a date header over its lines as the port wrote them, `spaced` with
-/// a blank line between sessions and the lines indented.
+/// Each session as a date header over its lines as the port wrote them, indented;
+/// `spaced` with a blank line between sessions.
 pub fn levelstat_lines<'a>(
     theme: &'a Theme,
     sessions: &'a [LevelstatSession],
@@ -38,9 +38,8 @@ pub fn levelstat_lines<'a>(
         if session.lines.is_empty() {
             header.push_span(" - no levels completed".set_style(theme.placeholder));
         }
-        let indent = if spaced { "  " } else { "" };
         let lines = (session.lines.iter())
-            .map(move |l| Line::from(format!("{indent}{l}").set_style(theme.stat_primary)));
+            .map(|l| Line::from(format!("  {l}").set_style(theme.stat_primary)));
         gap.into_iter().chain([header]).chain(lines)
     })
 }
