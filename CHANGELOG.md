@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Profile titles are unique: automatic ones get a number, such as `Vanilla Doom 2 (2)`, and a taken title or folder name is refused
 - Changing the sourceport to one that isn't a Windows executable turns Umu-Run off
 - Native sourceports without the executable permission, such as freshly downloaded AppImages, get it when run
+- Main page sections that don't fit on the F2 page either move to F3 and further pages
 
 ### Fixed
 

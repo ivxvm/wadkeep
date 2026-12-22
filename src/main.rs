@@ -99,12 +99,13 @@ struct State {
     pending_confirmation: Option<Confirmation>,
     // TODO: if more Cell fields (values written while rendering) appear, move them out of State
     // into a separate RenderState that only render_main_screen takes as &mut, and drop the Cells
-    /// Main screen shows the sections that don't fit on its main page (F2)
+    /// Main screen page: 0 is the main one (F1), next ones (F2, F3...) show the sections that
+    /// don't fit on it. Can be past the last page after a resize or profile change
     #[serde(skip)]
-    show_hidden_sections: bool,
+    main_page: usize,
     /// As last rendered
     #[serde(skip)]
-    main_has_hidden_sections: Cell<bool>,
+    main_page_count: Cell<usize>,
     #[serde(skip)]
     just_copied_commandline: bool,
     /// Profiles' work dirs go here, beside the config file

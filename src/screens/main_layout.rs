@@ -40,7 +40,7 @@ pub struct MainLayout {
     pub global_options_area: Rect,
     /// Base commandline is shown as "..." so that extra args fit
     pub commandline_collapsed: bool,
-    /// Sections left without room
+    /// Sections left without room, in the order they are stacked on further pages
     pub hidden_sections: Vec<Section>,
 }
 
@@ -185,12 +185,12 @@ impl MainLayout {
                 below_profiles(demos.height, global_options_area.height);
         }
         let hidden_sections = [
-            (Section::Stats, stats_area.height == 0),
+            (Section::Demos, with_demos && demos_area.is_none()),
             (
                 Section::Levelstat,
                 levelstat_requested && levelstat_area.is_none(),
             ),
-            (Section::Demos, with_demos && demos_area.is_none()),
+            (Section::Stats, stats_area.height == 0),
             (Section::ProfileOptions, profile_options_area.height == 0),
             (Section::GlobalOptions, global_options_area.height == 0),
         ]
@@ -214,14 +214,19 @@ impl MainLayout {
         }
     }
 
-    /// Second page: profiles on the left, `sections` stacked on the right at full height:
-    /// demos, levelstat taking the spare height, stats, profile options, global options. Other sections
-    /// get empty areas.
+    /// Further page: profiles on the left, `sections` stacked on the right: demos, levelstat,
+    /// stats, profile options, global options. Levelstat, else demos, else the last section
+    /// stretches to fill the page. Other sections get empty areas.
     pub fn hidden_page(area: Rect, sections: &[Section]) -> Self {
         let [profiles_area, details_area] = Layout::horizontal([Fill(1); 2]).areas(area);
-        let has = |section| sections.contains(&section);
-        let height = |section, full| match has(section) {
-            true => Length(full),
+        // Lists have a use for spare height, unlike the other sections
+        let stretched = [Section::Levelstat, Section::Demos]
+            .into_iter()
+            .find(|section| sections.contains(section))
+            .or(sections.last().copied());
+        let height = |section| match sections.contains(&section) {
+            true if stretched == Some(section) => Fill(1),
+            true => Length(section_height(section)),
             false => Length(0),
         };
         let [
@@ -230,20 +235,12 @@ impl MainLayout {
             stats_area,
             profile_options_area,
             global_options_area,
-            _,
         ] = Layout::vertical([
-            height(Section::Demos, DEMOS_HEIGHT),
-            match has(Section::Levelstat) {
-                true => Fill(1),
-                false => Length(0),
-            },
-            height(Section::Stats, STATS_HEIGHT),
-            height(Section::ProfileOptions, PROFILE_OPTIONS_HEIGHT),
-            height(Section::GlobalOptions, GLOBAL_OPTIONS_HEIGHT),
-            Fill(match has(Section::Levelstat) {
-                true => 0,
-                false => 1,
-            }),
+            height(Section::Demos),
+            height(Section::Levelstat),
+            height(Section::Stats),
+            height(Section::ProfileOptions),
+            height(Section::GlobalOptions),
         ])
         .areas(details_area);
 
@@ -264,9 +261,72 @@ impl MainLayout {
     }
 }
 
+/// Height a section needs on a further page, chrome included
+fn section_height(section: Section) -> u16 {
+    match section {
+        Section::Demos => DEMOS_HEIGHT,
+        Section::Levelstat => LEVELSTAT_MIN_HEIGHT,
+        Section::Stats => STATS_HEIGHT,
+        Section::ProfileOptions => PROFILE_OPTIONS_HEIGHT,
+        Section::GlobalOptions => GLOBAL_OPTIONS_HEIGHT,
+    }
+}
+
+/// Splits `sections` into as few pages of `height` as keep their order. A section taller than
+/// a page gets one to itself.
+pub fn paginate_sections(height: u16, sections: &[Section]) -> Vec<Vec<Section>> {
+    let mut pages: Vec<Vec<Section>> = Vec::new();
+    let mut room = 0;
+    for &section in sections {
+        let section_height = section_height(section);
+        match pages.last_mut() {
+            Some(page) if section_height <= room => {
+                page.push(section);
+                room -= section_height;
+            }
+            _ => {
+                pages.push(vec![section]);
+                room = height.saturating_sub(section_height);
+            }
+        }
+    }
+    pages
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sections_are_paginated_at_full_height() {
+        use Section::*;
+        let sections = [Demos, Levelstat, Stats, ProfileOptions, GlobalOptions];
+        let page_sizes = |height| -> Vec<usize> {
+            let pages = paginate_sections(height, &sections);
+            assert!(pages.concat() == sections);
+            pages.iter().map(Vec::len).collect()
+        };
+        assert_eq!(page_sizes(40), [5]);
+        assert_eq!(page_sizes(39), [4, 1]);
+        assert_eq!(page_sizes(22), [3, 2]);
+        assert_eq!(page_sizes(17), [2, 1, 1, 1]);
+        assert_eq!(page_sizes(0), [1; 5]);
+        assert!(paginate_sections(40, &[]).is_empty());
+    }
+
+    #[test]
+    fn further_pages_are_filled_to_the_bottom() {
+        use Section::*;
+        let area = Rect::new(0, 0, 120, 50);
+        let page = MainLayout::hidden_page(area, &[Stats, ProfileOptions]);
+        assert_eq!(page.stats_area.height, STATS_HEIGHT);
+        assert_eq!(page.profile_options_area.bottom(), area.bottom());
+        let page = MainLayout::hidden_page(area, &[Demos, GlobalOptions]);
+        assert_eq!(page.global_options_area.height, GLOBAL_OPTIONS_HEIGHT);
+        assert_eq!(page.global_options_area.bottom(), area.bottom());
+        let page = MainLayout::hidden_page(area, &[Stats]);
+        assert_eq!(page.stats_area.height, area.height);
+    }
 
     #[test]
     fn builds_at_any_size() {
@@ -286,7 +346,9 @@ mod tests {
                             if collapsed { 5 } else { 9 }
                         },
                     );
-                    MainLayout::hidden_page(area, &layout.hidden_sections);
+                    for sections in paginate_sections(height, &layout.hidden_sections) {
+                        MainLayout::hidden_page(area, &sections);
+                    }
                 }
             }
         }

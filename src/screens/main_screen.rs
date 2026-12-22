@@ -39,7 +39,7 @@ use crate::{
     screens::demo_manager::open_demo_manager,
     screens::iwad_picker::open_iwad_picker,
     screens::levelstat_screen::{levelstat_lines, open_levelstat_screen},
-    screens::main_layout::{MainLayout, SECTION_CHROME},
+    screens::main_layout::{MainLayout, SECTION_CHROME, paginate_sections},
     screens::proton_picker::find_installed_proton_runners,
     screens::sourceport_picker::open_sourceport_picker,
     screens::warp_screen::{open_warp_screen, skill_label},
@@ -102,20 +102,22 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             },
         )
     };
-    let mut hints = main_hints(state, false);
+    let mut hints = main_hints(state, 1);
     let [mut main_area, mut hints_area] = split_off_hints(frame.area(), &hints);
     let mut main_layout = build_layout(main_area);
     // The screens hint can take another hints row, which only hides more sections
     if !main_layout.hidden_sections.is_empty() {
-        hints = main_hints(state, true);
+        hints = main_hints(state, 2);
         [main_area, hints_area] = split_off_hints(frame.area(), &hints);
         main_layout = build_layout(main_area);
     }
-    state
-        .main_has_hidden_sections
-        .set(!main_layout.hidden_sections.is_empty());
-    if state.show_hidden_sections && !main_layout.hidden_sections.is_empty() {
-        main_layout = MainLayout::hidden_page(main_area, &main_layout.hidden_sections);
+    let hidden_pages = paginate_sections(main_area.height, &main_layout.hidden_sections);
+    let main_page_count = 1 + hidden_pages.len();
+    hints = main_hints(state, main_page_count); // As wide for any count above 1
+    state.main_page_count.set(main_page_count);
+    let main_page = state.main_page.min(main_page_count - 1);
+    if main_page > 0 {
+        main_layout = MainLayout::hidden_page(main_area, &hidden_pages[main_page - 1]);
     }
     match (confirmation, &state.title_error) {
         (Some(confirmation), _) => {
@@ -601,7 +603,7 @@ pub fn longtics_label(profile: &Profile) -> String {
 }
 
 /// Bottom hints, none during a confirmation, which takes their place.
-fn main_hints(state: &State, with_screens: bool) -> Vec<Vec<(&'static str, &'static str)>> {
+fn main_hints(state: &State, page_count: usize) -> Vec<Vec<(&'static str, &'static str)>> {
     if state.extra_args_input.is_some() || state.title_input.is_some() {
         return vec![
             vec![("Left/Right, Home/End", "Move Cursor")],
@@ -627,8 +629,16 @@ fn main_hints(state: &State, with_screens: bool) -> Vec<Vec<(&'static str, &'sta
         nav.push(("Ctrl+Navigate", "Reorder"));
     }
     // Last, so that on two rows it goes below navigation
-    if with_screens {
-        nav.push(("F1/F2", "Screens"));
+    let screens_key = match page_count {
+        0 | 1 => None,
+        2 => Some("F1-F2"),
+        3 => Some("F1-F3"),
+        4 => Some("F1-F4"),
+        5 => Some("F1-F5"),
+        _ => Some("F1-F6"), // Each of the 5 hideable sections on its own page
+    };
+    if let Some(key) = screens_key {
+        nav.push((key, "Screens"));
     }
     let mut hints = vec![nav];
     let active_profile = active_visible_profile(state);
@@ -846,9 +856,8 @@ pub fn handle_main_screen_event(
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
                     KeyCode::Char('/') => open_about_screen(state),
-                    KeyCode::F(1) => state.show_hidden_sections = false,
-                    KeyCode::F(2) if state.main_has_hidden_sections.get() => {
-                        state.show_hidden_sections = true;
+                    KeyCode::F(n) if (1..=state.main_page_count.get()).contains(&(n as usize)) => {
+                        state.main_page = n as usize - 1;
                     }
                     KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
                         if k.modifiers.contains(KeyModifiers::CONTROL)
@@ -991,7 +1000,7 @@ pub fn handle_main_screen_event(
                         if let Some(profile) = &active_profile {
                             let extra_args = profile.extra_args.clone().unwrap_or_default();
                             state.extra_args_input = Some(TextInput::new(extra_args));
-                            state.show_hidden_sections = false; // Commandline is on the main page
+                            state.main_page = 0; // Commandline is on the main page
                         }
                     }
                     KeyCode::Char('c') => {
@@ -1520,6 +1529,31 @@ mod tests {
         for (width, height) in [(1, 1), (10, 5), (30, 12)] {
             rendered(&state, width, height);
         }
+    }
+
+    #[test]
+    fn hidden_sections_take_as_many_pages_as_needed() {
+        let mut state = state_with_profiles(&["Doom"]);
+        for (height, hint) in [
+            (60, None),
+            (20, Some("F1-F2")),
+            (19, Some("F1-F3")),
+            (16, Some("F1-F4")),
+        ] {
+            state.main_page = 0;
+            let mut screens = rendered(&state, 160, height);
+            assert_eq!(screens.contains(": Screens "), hint.is_some(), "{screens}");
+            for page in 1..state.main_page_count.get() {
+                state.main_page = page;
+                screens += &rendered(&state, 160, height);
+            }
+            for text in [hint.unwrap_or_default(), "Created:", "Mangohud:", "Alt+D:"] {
+                assert!(screens.contains(text), "{text} missing in:\n{screens}");
+            }
+        }
+        // Page left over from a smaller window
+        state.main_page = 5;
+        assert!(rendered(&state, 160, 60).contains("Commandline"));
     }
 
     #[test]
