@@ -46,6 +46,7 @@ use crate::{
     screenshots::*,
     sourceport::{Longtics, Sourceport},
     theme::{Theme, ThemeType},
+    titles::{load_profile_files, refresh_profile, rename_profile},
     warp::SKILLS,
 };
 
@@ -116,9 +117,16 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     if state.show_hidden_sections && !main_layout.hidden_sections.is_empty() {
         main_layout = MainLayout::hidden_page(main_area, &main_layout.hidden_sections);
     }
-    match confirmation {
-        Some(confirmation) => render_confirmation(frame, hints_area, &state.theme, confirmation),
-        None => render_hints(frame, hints_area, &state.theme, &hints),
+    match (confirmation, &state.title_error) {
+        (Some(confirmation), _) => {
+            render_confirmation(frame, hints_area, &state.theme, confirmation)
+        }
+        (None, Some(error)) => {
+            let style = state.theme.file_error.bg(state.theme.hint_bg);
+            let line = Line::from(format!(" {error} ").set_style(style));
+            frame.render_widget(line.centered(), hints_area);
+        }
+        (None, None) => render_hints(frame, hints_area, &state.theme, &hints),
     }
 
     let profiles_block = Block::bordered()
@@ -798,12 +806,14 @@ pub fn handle_main_screen_event(
                     TextInputAction::None => {}
                 }
             } else if let Some(input) = state.title_input.as_mut() {
+                state.title_error = None;
                 match input.handle_key(k) {
                     TextInputAction::Submit => {
-                        if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
-                            profile.set_title(input.value());
+                        let title = input.value().to_string();
+                        match rename_profile(state, state.active_profile_idx, &title) {
+                            Ok(()) => state.title_input = None,
+                            Err(e) => state.title_error = Some(e),
                         }
-                        state.title_input = None;
                     }
                     TextInputAction::Cancel => state.title_input = None,
                     TextInputAction::None => {}
@@ -927,6 +937,7 @@ pub fn handle_main_screen_event(
                     KeyCode::Char('a') if !k.modifiers.contains(KeyModifiers::ALT) => {
                         state.profiles.push(create_new_profile(state));
                         state.active_profile_idx = state.profiles.len() - 1;
+                        refresh_profile(state, state.active_profile_idx);
                         state.profile_filter.clear(); // It could hide the new profile
                     }
                     KeyCode::Char('f') => {
@@ -1330,9 +1341,8 @@ pub fn select_visible_profile(state: &mut State) {
 
 fn select_profile(state: &mut State, idx: usize) {
     state.active_profile_idx = idx;
-    let profile = &mut state.profiles[idx];
-    if !profile.is_initialized {
-        profile.invalidate();
+    if !state.profiles[idx].is_initialized {
+        load_profile_files(state, idx);
     }
 }
 
@@ -1356,6 +1366,7 @@ fn handle_profile_swap(state: &mut State, offset: i32) {
     }
 }
 
+/// Its title is set by `refresh_profile` once it's in the list.
 pub fn create_new_profile(state: &State) -> Profile {
     let default_profile = Profile {
         id: Uuid::new_v4(),
@@ -1364,7 +1375,7 @@ pub fn create_new_profile(state: &State) -> Profile {
         created_at: Local::now(),
         ..Default::default()
     };
-    let mut profile = if let Some(profile) = state.profiles.get(state.active_profile_idx) {
+    if let Some(profile) = state.profiles.get(state.active_profile_idx) {
         Profile {
             sourceport: profile.sourceport.clone(),
             iwad: profile.iwad.clone(),
@@ -1375,9 +1386,7 @@ pub fn create_new_profile(state: &State) -> Profile {
         }
     } else {
         default_profile
-    };
-    profile.invalidate();
-    profile
+    }
 }
 
 fn sort_profiles(state: &mut State) {
@@ -1462,6 +1471,19 @@ mod tests {
         assert!(active_visible_profile(&state).is_none());
         handle_profile_nav(&mut state, 1);
         assert_eq!(state.active_profile_idx, 2);
+    }
+
+    #[test]
+    fn title_error_takes_the_place_of_hints() {
+        let mut state = state_with_profiles(&["Doom"]);
+        state.title_input = Some(TextInput::new("Heretic"));
+        state.title_error = Some("Profile `Heretic` already exists".into());
+        let screen = rendered(&state, 120, 40);
+        assert!(
+            screen.contains("Profile `Heretic` already exists"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Move Cursor"), "{screen}");
     }
 
     #[test]

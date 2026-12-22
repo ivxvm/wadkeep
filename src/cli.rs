@@ -20,6 +20,7 @@ use crate::{
         sourceport_picker::collect_profile_sourceports,
     },
     sourceport::{FlatpakApp, Sourceport, find_installed_flatpak_apps, flatpak_label},
+    titles::{check_title, load_profile_files, refresh_profile},
 };
 
 pub enum FilesAction {
@@ -393,6 +394,10 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
             Ok(false)
         }
         Command::Add { title, empty } => {
+            let title = title.filter(|t| !t.trim().is_empty());
+            if let Some(title) = &title {
+                check_title(state, None, title.trim())?;
+            }
             let (sourceport, iwad) = if empty {
                 (None, None)
             } else {
@@ -407,18 +412,23 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
             profile.umu_protonpath = protonpath;
             profile.sourceport = sourceport.clone();
             profile.iwad = iwad.clone();
-            profile.invalidate();
+            state.profiles.push(profile);
+            let idx = state.profiles.len() - 1;
+            state.active_profile_idx = idx;
+            refresh_profile(state, idx);
             state.last_sourceport = sourceport.or(state.last_sourceport.take());
             state.last_iwad_path = iwad.or(state.last_iwad_path.take());
             if let Some(title) = title {
-                profile.set_title(&title);
+                state.profiles[idx].set_title(&title);
             }
             if !empty {
                 println!();
-                println!("{} `{}`", label("Added profile"), profile.display_title());
+                println!(
+                    "{} `{}`",
+                    label("Added profile"),
+                    state.profiles[idx].display_title()
+                );
             }
-            state.profiles.push(profile);
-            state.active_profile_idx = state.profiles.len() - 1;
             Ok(true)
         }
         Command::Select { query } => {
@@ -441,9 +451,13 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
             profile.umu_protonpath = protonpath;
             profile.sourceport = sourceport.clone();
             profile.iwad = iwad.clone();
-            profile.invalidate();
+            refresh_profile(state, idx);
             println!();
-            println!("{} `{}`", label("Edited profile"), profile.display_title());
+            println!(
+                "{} `{}`",
+                label("Edited profile"),
+                state.profiles[idx].display_title()
+            );
             state.last_sourceport = sourceport.or(state.last_sourceport.take());
             state.last_iwad_path = iwad.or(state.last_iwad_path.take());
             Ok(true)
@@ -453,8 +467,8 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
             let profile = &mut state.profiles[idx];
             match action {
                 FilesAction::List => {
-                    profile.invalidate(); // finds the primary file
-                    list_files(profile);
+                    load_profile_files(state, idx); // finds the primary file
+                    list_files(&state.profiles[idx]);
                     Ok(false)
                 }
                 FilesAction::Add { paths } => {
@@ -473,14 +487,14 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
                         profile.files.push(path.clone());
                         state.last_file_path = Some(path);
                     }
-                    profile.invalidate();
+                    refresh_profile(state, idx);
                     Ok(true)
                 }
                 FilesAction::Delete { query } => {
                     let names: Vec<&str> = profile.files.iter().map(|f| file_name(f)).collect();
                     let file_idx = find_by_query(&names, &query, "file")?;
                     let path = profile.files.remove(file_idx);
-                    profile.invalidate();
+                    refresh_profile(state, idx);
                     println!("{} `{path}`", label("Deleted file"));
                     Ok(true)
                 }
@@ -498,9 +512,8 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
         }
         Command::Info { query } => {
             let idx = find_profile_or_selected(state, query)?;
-            let profile = &mut state.profiles[idx];
-            profile.invalidate(); // finds the primary file
-            print_profile_info(profile);
+            load_profile_files(state, idx); // finds the primary file
+            print_profile_info(&state.profiles[idx]);
             Ok(false)
         }
         Command::Cmd {

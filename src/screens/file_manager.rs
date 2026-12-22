@@ -16,6 +16,7 @@ use crate::{
     components::hints::{render_hints, split_off_hints},
     helpers::{ellipsize_path, wrap_index_offset},
     screens::Screen,
+    titles::refresh_profile,
 };
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -95,17 +96,16 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                     && k.code == KeyCode::Char('x')
                 {
                     active_profile.files.remove(state.active_file_idx);
-                    active_profile.invalidate();
-                    if state.active_file_idx == active_profile.files.len()
-                        && state.active_file_idx > 0
-                    {
+                    let files_count = active_profile.files.len();
+                    refresh_profile(state, state.active_profile_idx);
+                    if state.active_file_idx == files_count && state.active_file_idx > 0 {
                         state.active_file_idx -= 1;
                     }
                 }
             }
             FileManagerScreen::Main => match k.code {
                 KeyCode::Char('q') | KeyCode::Esc | KeyCode::Enter => {
-                    active_profile.invalidate();
+                    refresh_profile(state, state.active_profile_idx);
                     state.active_screen = Screen::Main;
                 }
                 KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
@@ -152,8 +152,8 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                         && let Some(path) = path
                     {
                         active_profile.files.push(path.clone());
-                        active_profile.invalidate();
                         state.active_file_idx = active_profile.files.len() - 1;
+                        refresh_profile(state, state.active_profile_idx);
                         state.last_file_path = Some(path);
                         state.active_file_manager_screen = FileManagerScreen::Main;
                     }
@@ -173,7 +173,7 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                         && let Some(path) = path
                     {
                         active_profile.files[state.active_file_idx] = path.clone();
-                        active_profile.invalidate();
+                        refresh_profile(state, state.active_profile_idx);
                         state.last_file_path = Some(path);
                         state.active_file_manager_screen = FileManagerScreen::Main;
                     }
@@ -205,6 +205,6 @@ fn handle_file_manager_swap(state: &mut State, offset: i32) {
     }
     let new_idx = wrap_index_offset(state.active_file_idx, offset, active_profile.files.len());
     active_profile.files.swap(state.active_file_idx, new_idx);
-    active_profile.invalidate();
+    refresh_profile(state, state.active_profile_idx);
     state.active_file_idx = new_idx;
 }

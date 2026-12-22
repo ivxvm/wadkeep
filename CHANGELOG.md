@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Wrappers are now Profile options and use Ctrl: Umu-Run (Ctrl+U), Prime-Run (Ctrl+P), Mangohud (Ctrl+H)
 - Options are now Global options
+- Screenshot and demo folders of a profile are renamed along with it, including when its automatic title changes
+- Profile titles are unique: automatic ones get a number, such as `Vanilla Doom 2 (2)`, and a taken title or folder name is refused
 
 ### Fixed
 

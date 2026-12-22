@@ -15,6 +15,7 @@ use crate::{
     },
     helpers::{ellipsize_path, natural_cmp, wrap_index_offset},
     screens::Screen,
+    titles::refresh_profile,
 };
 
 const HINTS: &[&[(&str, &str)]] = &[
@@ -84,9 +85,8 @@ pub fn iwad_file_browser_back_screen(state: &State) -> Screen {
 }
 
 fn set_iwad(state: &mut State, iwad: String) {
-    let profile = &mut state.profiles[state.active_profile_idx];
-    profile.iwad = Some(iwad.clone());
-    profile.invalidate();
+    state.profiles[state.active_profile_idx].iwad = Some(iwad.clone());
+    refresh_profile(state, state.active_profile_idx);
     state.last_iwad_path = Some(iwad);
     state.active_screen = Screen::Main;
 }

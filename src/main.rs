@@ -25,6 +25,7 @@ mod screens;
 mod screenshots;
 mod sourceport;
 mod theme;
+mod titles;
 mod warp;
 use components::{confirmation::Confirmation, file_explorer::*, text_input::TextInput};
 use helpers::*;
@@ -36,6 +37,7 @@ use screens::{
 };
 use sourceport::{FlatpakApp, Sourceport};
 use theme::*;
+use titles::{load_profile_files, number_repeated_titles, refresh_profile};
 
 #[derive(Educe, Serialize, Deserialize)]
 #[educe(Default)]
@@ -84,6 +86,9 @@ struct State {
     extra_args_input: Option<TextInput>,
     #[serde(skip)]
     title_input: Option<TextInput>,
+    /// Why the title typed last was refused
+    #[serde(skip)]
+    title_error: Option<String>,
     /// Profiles whose titles don't contain it are hidden from the main screen
     #[serde(skip)]
     profile_filter: String,
@@ -235,6 +240,7 @@ fn load_state(config_path: &Path) -> std::io::Result<State> {
         .parent()
         .map_or_else(PathBuf::new, Path::to_path_buf)
         .join("profiles");
+    number_repeated_titles(&mut state.profiles);
     Ok(state)
 }
 
@@ -245,13 +251,12 @@ fn app(config_path: &Path) -> std::io::Result<()> {
     state.active_file_idx = 0;
     state.active_proton_idx = 0;
     state.active_screen = Screen::Main;
-    if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
-        profile.invalidate();
-    }
+    let active_profile_idx = state.active_profile_idx;
+    load_profile_files(&mut state, active_profile_idx);
     // Saved without maps, e.g. by an earlier version or while their files were missing
-    for profile in (state.profiles.iter_mut()).filter(|p| p.maps.is_empty()) {
-        if !profile.is_initialized {
-            profile.invalidate();
+    for idx in 0..state.profiles.len() {
+        if state.profiles[idx].maps.is_empty() && !state.profiles[idx].is_initialized {
+            load_profile_files(&mut state, idx);
         }
     }
     loop {
@@ -361,7 +366,7 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                                     let active_profile =
                                         &mut state.profiles[state.active_profile_idx];
                                     active_profile.iwad = Some(path.clone());
-                                    active_profile.invalidate();
+                                    refresh_profile(state, state.active_profile_idx);
                                     state.last_iwad_path = Some(path);
                                 }
                                 Screen::ScreenshotFolderBrowser => {
