@@ -735,7 +735,6 @@ pub fn handle_main_screen_event(
                     _ => {}
                 }
             } else {
-                let profiles_count = state.profiles.len();
                 let mut active_profile = (state.profiles.get_mut(state.active_profile_idx))
                     .filter(|p| matches_filter(p, &state.profile_filter));
                 let has_active_profile = active_profile.is_some();
@@ -858,7 +857,7 @@ pub fn handle_main_screen_event(
                             state.show_hidden_sections = false; // Commandline is on the main page
                         }
                     }
-                    KeyCode::Char('c') if profiles_count > 0 => {
+                    KeyCode::Char('c') => {
                         if k.modifiers.contains(KeyModifiers::ALT) {
                             state.color_scheme = cycle(&ThemeType::ALL, state.color_scheme);
                         } else {
@@ -903,7 +902,7 @@ pub fn handle_main_screen_event(
                     {
                         open_levelstat_screen(state);
                     }
-                    KeyCode::Char('o') if profiles_count > 0 => {
+                    KeyCode::Char('o') => {
                         if k.modifiers.contains(KeyModifiers::ALT) {
                             state.profile_ordering =
                                 cycle(&ProfileSorting::ALL, state.profile_ordering);

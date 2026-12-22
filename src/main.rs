@@ -348,14 +348,17 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                                 .current()
                                 .map(|f| f.path.display().to_string())
                         {
-                            let active_profile = &mut state.profiles[state.active_profile_idx];
                             match state.active_screen {
                                 Screen::SourceportFileBrowser => {
+                                    let active_profile =
+                                        &mut state.profiles[state.active_profile_idx];
                                     let sourceport = Sourceport::Executable(path);
                                     active_profile.sourceport = Some(sourceport.clone());
                                     state.last_sourceport = Some(sourceport);
                                 }
                                 Screen::IwadFileBrowser => {
+                                    let active_profile =
+                                        &mut state.profiles[state.active_profile_idx];
                                     active_profile.iwad = Some(path.clone());
                                     active_profile.invalidate();
                                     state.last_iwad_path = Some(path);
