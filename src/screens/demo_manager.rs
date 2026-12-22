@@ -95,6 +95,7 @@ pub fn render_demo_manager_screen(state: &State, frame: &mut Frame) {
     let hints: Vec<&[(&str, &str)]> = if state.demo_rename_input.is_some() {
         vec![
             &[("Left/Right, Home/End", "Move Cursor")],
+            &[("Ctrl+W", "Delete Word")],
             &[("Enter", "Save")],
             &[("Esc", "Cancel")],
         ]

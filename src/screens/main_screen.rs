@@ -490,6 +490,7 @@ fn main_hints(state: &State, with_screens: bool) -> Vec<Vec<(&'static str, &'sta
     if state.extra_args_input.is_some() || state.title_input.is_some() {
         return vec![
             vec![("Left/Right, Home/End", "Move Cursor")],
+            vec![("Ctrl+W", "Delete Word")],
             vec![("Enter", "Save")],
             vec![("Esc", "Cancel")],
         ];
@@ -497,6 +498,7 @@ fn main_hints(state: &State, with_screens: bool) -> Vec<Vec<(&'static str, &'sta
     if state.profile_filter_input.is_some() {
         return vec![
             vec![("Left/Right, Home/End", "Move Cursor")],
+            vec![("Ctrl+W", "Delete Word")],
             vec![("Enter", "Apply")],
             vec![("Esc", "Cancel")],
         ];
