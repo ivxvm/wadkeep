@@ -83,6 +83,12 @@ struct State {
     extra_args_input: Option<TextInput>,
     #[serde(skip)]
     title_input: Option<TextInput>,
+    /// Profiles whose titles don't contain it are hidden from the main screen
+    #[serde(skip)]
+    profile_filter: String,
+    /// Takes the place of `profile_filter` while editing
+    #[serde(skip)]
+    profile_filter_input: Option<TextInput>,
     #[serde(skip)]
     pending_confirmation: Option<Confirmation>,
     // TODO: if more Cell fields (values written while rendering) appear, move them out of State
@@ -255,6 +261,10 @@ fn app(config_path: &Path) -> std::io::Result<()> {
         terminal.draw(|frame| render(&state, frame))?;
         state.just_copied_commandline = false;
         handle_event(&crossterm::event::read()?, &mut state, &mut terminal);
+        // Only on the main screen, as other screens keep editing the profile they opened with
+        if matches!(state.active_screen, Screen::Main) {
+            select_visible_profile(&mut state);
+        }
         confy::store_path(config_path, &state).unwrap();
         if state.should_exit {
             info!("Exiting wadkeep");

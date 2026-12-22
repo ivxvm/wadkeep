@@ -6,7 +6,7 @@ use ratatui::{
     DefaultTerminal, Frame,
     layout::{
         Constraint::{Fill, Length},
-        Layout, Rect,
+        Layout, Margin, Rect,
     },
     style::{Styled, Stylize},
     text::{Line, Span},
@@ -47,10 +47,12 @@ use crate::{
 pub const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
 
 pub fn render_main_screen(state: &State, frame: &mut Frame) {
-    let is_editing = state.extra_args_input.is_some() || state.title_input.is_some();
+    let is_editing = state.extra_args_input.is_some()
+        || state.title_input.is_some()
+        || state.profile_filter_input.is_some();
     let confirmation = state.pending_confirmation.filter(|_| !is_editing);
 
-    let active_profile = state.profiles.get(state.active_profile_idx);
+    let active_profile = active_visible_profile(state);
     let active_profile_files = active_profile.map(|p| p.files.clone()).unwrap_or_default();
 
     let base_commandline = active_profile
@@ -121,8 +123,11 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .padding(Padding::uniform(1));
     let profiles_inner_area = profiles_block.inner(main_layout.profiles_area);
     let page_size = (profiles_inner_area.height as usize).max(1);
-    let page_count = state.profiles.len().div_ceil(page_size);
-    let page_start = state.active_profile_idx / page_size * page_size;
+    let visible_profiles = visible_profile_indices(state);
+    let page_count = visible_profiles.len().div_ceil(page_size);
+    let selected_position =
+        (visible_profiles.iter()).position(|&idx| idx == state.active_profile_idx);
+    let page_start = selected_position.unwrap_or(0) / page_size * page_size;
 
     let mut profiles_block = profiles_block.title(" Profile ".set_style(state.theme.block_header));
     if page_count > 1 {
@@ -131,29 +136,33 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             .title(Line::from(page.set_style(state.theme.block_header)).right_aligned());
     }
     const HIGHLIGHT_SYMBOL: &str = "> ";
-    let page_profiles = state
-        .profiles
-        .iter()
-        .enumerate()
-        .skip(page_start)
-        .take(page_size);
-    let profiles_list = List::new(page_profiles.map(|(i, p)| {
-        if state.title_input.is_some() && i == state.active_profile_idx {
+    let page_profiles = visible_profiles.iter().skip(page_start).take(page_size);
+    let profiles_list = List::new(page_profiles.map(|&idx| {
+        if state.title_input.is_some() && idx == state.active_profile_idx {
             "" // Title input is drawn over it
         } else {
-            p.display_title()
+            state.profiles[idx].display_title()
         }
     }))
     .style(state.theme.profile_secondary)
     .highlight_style(state.theme.profile_primary)
     .highlight_symbol(HIGHLIGHT_SYMBOL);
-    let selected_row = state.active_profile_idx - page_start;
-    let mut profiles_list_state = ListState::default().with_selected(Some(selected_row));
+    let selected_row = selected_position.map(|position| position - page_start);
+    let mut profiles_list_state = ListState::default().with_selected(selected_row);
     frame.render_widget(profiles_block, main_layout.profiles_area);
+    render_profile_filter(state, frame, main_layout.profiles_area, is_editing);
+    if visible_profiles.is_empty() && !state.profiles.is_empty() {
+        frame.render_widget(
+            "No matching profiles".set_style(state.theme.placeholder),
+            profiles_inner_area,
+        );
+    }
     frame.render_stateful_widget(profiles_list, profiles_inner_area, &mut profiles_list_state);
     // Drawn over the list, as its highlight style would replace the details' color
     let rows = profiles_inner_area.rows();
-    let details: Vec<[String; 3]> = state.profiles.iter().map(profile_details).collect();
+    let details: Vec<[String; 3]> = (visible_profiles.iter())
+        .map(|&idx| profile_details(&state.profiles[idx]))
+        .collect();
     // Across all pages, so that columns stay in place when paging
     let [_, levels_width, playtime_width] =
         [0, 1, 2].map(|column| details.iter().map(|d| d[column].len()).max().unwrap_or(0));
@@ -170,22 +179,23 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             .collect(),
         page_details.map(|[_, levels, _]| levels.clone()).collect(),
     ];
-    let fits = |(profile, text): (&Profile, &String)| {
+    let fits = |(&idx, text): (&usize, &String)| {
         const GAP: usize = 2;
-        let title_width = Span::raw(profile.display_title()).width();
+        let title_width = Span::raw(state.profiles[idx].display_title()).width();
         HIGHLIGHT_SYMBOL.len() + title_width + GAP + Span::raw(text).width()
             <= profiles_inner_area.width as usize
     };
     // A column is shown only if it fits in every row of the page
     let fitting = (column_sets.iter())
-        .find(|texts| state.profiles[page_start..].iter().zip(*texts).all(fits));
+        .find(|texts| visible_profiles[page_start..].iter().zip(*texts).all(fits));
     for (row, (text, row_area)) in fitting.into_iter().flatten().zip(rows).enumerate() {
-        if state.title_input.is_none() || row != selected_row {
+        if state.title_input.is_none() || Some(row) != selected_row {
             let line = Line::from(text.as_str().set_style(state.theme.placeholder));
             frame.render_widget(line.right_aligned(), row_area);
         }
     }
     if let Some(input) = &state.title_input
+        && let Some(selected_row) = selected_row
         && let Some(row_area) = profiles_inner_area.rows().nth(selected_row)
     {
         let [_, input_area] = row_area.layout(&Layout::horizontal([
@@ -484,6 +494,13 @@ fn main_hints(state: &State, with_screens: bool) -> Vec<Vec<(&'static str, &'sta
             vec![("Esc", "Cancel")],
         ];
     }
+    if state.profile_filter_input.is_some() {
+        return vec![
+            vec![("Left/Right, Home/End", "Move Cursor")],
+            vec![("Enter", "Apply")],
+            vec![("Esc", "Cancel")],
+        ];
+    }
     if state.pending_confirmation.is_some() {
         return Vec::new();
     }
@@ -497,11 +514,11 @@ fn main_hints(state: &State, with_screens: bool) -> Vec<Vec<(&'static str, &'sta
         nav.push(("F1/F2", "Screens"));
     }
     let mut hints = vec![nav];
-    if state.profiles.is_empty() {
+    let active_profile = active_visible_profile(state);
+    if active_profile.is_none() {
         hints.push(vec![("A", "Add")]);
     } else {
         hints.push(vec![("Enter", "Run"), ("Space", "Rename")]);
-        let active_profile = state.profiles.get(state.active_profile_idx);
         if active_profile.is_some_and(Profile::has_setup) {
             hints.push(vec![("W", "Warp"), ("S", "Setup")]);
         } else {
@@ -511,6 +528,48 @@ fn main_hints(state: &State, with_screens: bool) -> Vec<Vec<(&'static str, &'sta
     }
     hints.push(vec![("/", "About"), ("Esc, Q", "Quit")]);
     hints
+}
+
+/// On the bottom border of the profiles section at `area`: a plain hint without a filter,
+/// else the hint with the filter's text, editable in place.
+fn render_profile_filter(state: &State, frame: &mut Frame, area: Rect, is_editing: bool) {
+    let Some(border_area) = area.inner(Margin::new(1 /* corners */, 0)).rows().last() else {
+        return;
+    };
+    let filter = current_profile_filter(state);
+    if filter.is_empty() && state.profile_filter_input.is_none() {
+        let hints: &[(&str, &str)] = if is_editing { &[] } else { &[("F", "Filter")] };
+        let line = border_hints(&state.theme, hints, None, area.width);
+        frame.render_widget(line, border_area);
+        return;
+    }
+    let [key, label] = hint_spans(&state.theme, "F", "Filter:");
+    let full_width = Span::raw(filter).width() + 1 /* cursor past the end */;
+    let width_for = |label_width: usize| {
+        (border_area.width as usize)
+            .saturating_sub(key.width() + label_width + 2 /* margins */)
+    };
+    let with_label = full_width <= width_for(label.width());
+    let width = full_width.min(width_for(if with_label { label.width() } else { 0 }));
+    let style = state.theme.option_primary.bg(state.theme.hint_bg);
+
+    let mut spans = vec![" ".into(), key];
+    if with_label {
+        spans.push(label);
+    }
+    spans.push(Span::styled(" ".repeat(width), style)); // The input is drawn over it
+    spans.push(" ".into());
+    frame.render_widget(Line::from(spans).right_aligned(), border_area);
+
+    let input_area = Rect {
+        x: border_area.right().saturating_sub(width as u16 + 1),
+        width: width as u16,
+        ..border_area
+    };
+    match &state.profile_filter_input {
+        Some(input) => input.render(frame, input_area, &[], style, true),
+        None => TextInput::new(filter).render(frame, input_area, &[], style, false),
+    }
 }
 
 /// A section's entries count, for the right of its top border.
@@ -640,18 +699,20 @@ pub fn handle_main_screen_event(
                     TextInputAction::Cancel => state.title_input = None,
                     TextInputAction::None => {}
                 }
+            } else if let Some(input) = state.profile_filter_input.as_mut() {
+                match input.handle_key(k) {
+                    TextInputAction::Submit => {
+                        state.profile_filter = input.value().to_string();
+                        state.profile_filter_input = None;
+                    }
+                    TextInputAction::Cancel => state.profile_filter_input = None,
+                    TextInputAction::None => {}
+                }
             } else if let Some(confirmation) = state.pending_confirmation.take() {
                 match (confirmation, k.code) {
                     (Confirmation::Delete, KeyCode::Char('x')) => {
                         state.profiles.remove(state.active_profile_idx);
-                        // Selection moves up only if the deleted profile was the last one;
-                        // otherwise the next profile takes its index
-                        let offset = if state.active_profile_idx == state.profiles.len() {
-                            -1
-                        } else {
-                            0
-                        };
-                        handle_profile_nav(state, offset);
+                        select_visible_profile(state);
                     }
                     (Confirmation::EmptyRun, KeyCode::Enter) => {
                         run_active_profile(state, terminal, Run::Play);
@@ -660,7 +721,9 @@ pub fn handle_main_screen_event(
                 }
             } else {
                 let profiles_count = state.profiles.len();
-                let mut active_profile = state.profiles.get_mut(state.active_profile_idx);
+                let mut active_profile = (state.profiles.get_mut(state.active_profile_idx))
+                    .filter(|p| matches_filter(p, &state.profile_filter));
+                let has_active_profile = active_profile.is_some();
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
                     KeyCode::Char('/') => open_about_screen(state),
@@ -707,15 +770,19 @@ pub fn handle_main_screen_event(
                     KeyCode::Char('a') if !k.modifiers.contains(KeyModifiers::ALT) => {
                         state.profiles.push(create_new_profile(state));
                         state.active_profile_idx = state.profiles.len() - 1;
+                        state.profile_filter.clear(); // It could hide the new profile
                     }
-                    KeyCode::Char('w') if profiles_count > 0 => open_warp_screen(state),
+                    KeyCode::Char('f') => {
+                        state.profile_filter_input = Some(TextInput::new(&state.profile_filter));
+                    }
+                    KeyCode::Char('w') if has_active_profile => open_warp_screen(state),
                     KeyCode::Char('s')
                         if !k.modifiers.contains(KeyModifiers::ALT)
                             && active_profile.as_deref().is_some_and(Profile::has_setup) =>
                     {
                         run_active_profile_setup(state, terminal);
                     }
-                    KeyCode::Char('x') if profiles_count > 0 => {
+                    KeyCode::Char('x') if has_active_profile => {
                         state.pending_confirmation = Some(Confirmation::Delete);
                     }
                     KeyCode::Char('d') if k.modifiers.contains(KeyModifiers::ALT) => {
@@ -738,21 +805,21 @@ pub fn handle_main_screen_event(
                             profile.recording = !profile.recording;
                         }
                     }
-                    KeyCode::Char(' ') if profiles_count > 0 => {
+                    KeyCode::Char(' ') if has_active_profile => {
                         if let Some(profile) = &active_profile {
                             state.title_input = Some(TextInput::new(profile.display_title()));
                         }
                     }
-                    KeyCode::Char('1') if profiles_count > 0 => {
+                    KeyCode::Char('1') if has_active_profile => {
                         open_sourceport_picker(state);
                     }
-                    KeyCode::Char('2') if profiles_count > 0 => {
+                    KeyCode::Char('2') if has_active_profile => {
                         open_iwad_picker(state);
                     }
-                    KeyCode::Char('3') if profiles_count > 0 => {
+                    KeyCode::Char('3') if has_active_profile => {
                         state.active_screen = Screen::FileManager;
                     }
-                    KeyCode::Char('u') if profiles_count > 0 => {
+                    KeyCode::Char('u') if has_active_profile => {
                         state.proton_runners = find_installed_proton_runners();
                         if let Some(profile) = &active_profile {
                             state.active_proton_idx = state
@@ -769,7 +836,7 @@ pub fn handle_main_screen_event(
                         }
                         state.active_screen = Screen::ProtonPicker;
                     }
-                    KeyCode::Char('e') if profiles_count > 0 => {
+                    KeyCode::Char('e') if has_active_profile => {
                         if let Some(profile) = &active_profile {
                             let extra_args = profile.extra_args.clone().unwrap_or_default();
                             state.extra_args_input = Some(TextInput::new(extra_args));
@@ -796,12 +863,12 @@ pub fn handle_main_screen_event(
                             }
                         }
                     }
-                    KeyCode::Char('m') if profiles_count > 0 => {
+                    KeyCode::Char('m') if has_active_profile => {
                         if let Some(profile) = &mut active_profile {
                             profile.mangohud_mode = cycle(&WrapperMode::ALL, profile.mangohud_mode);
                         }
                     }
-                    KeyCode::Char('p') if profiles_count > 0 => {
+                    KeyCode::Char('p') if has_active_profile => {
                         if let Some(profile) = &mut active_profile {
                             profile.primerun_mode = cycle(&WrapperMode::ALL, profile.primerun_mode);
                         }
@@ -1092,26 +1159,71 @@ fn save_demo(
     });
 }
 
-fn handle_profile_nav(state: &mut State, offset: i32) {
-    if state.profiles.is_empty() {
-        return;
-    }
-    state.active_profile_idx =
-        wrap_index_offset(state.active_profile_idx, offset, state.profiles.len());
-    let active_profile = &mut state.profiles[state.active_profile_idx];
-    if !active_profile.is_initialized {
-        active_profile.invalidate();
+/// The filter in effect: the one being typed, else the applied one.
+fn current_profile_filter(state: &State) -> &str {
+    (state.profile_filter_input.as_ref()).map_or(&state.profile_filter, TextInput::value)
+}
+
+fn matches_filter(profile: &Profile, filter: &str) -> bool {
+    let title = profile.display_title().to_lowercase();
+    title.contains(&filter.to_lowercase())
+}
+
+/// Indices into `state.profiles` of those matching the filter.
+fn visible_profile_indices(state: &State) -> Vec<usize> {
+    let filter = current_profile_filter(state);
+    (state.profiles.iter().enumerate())
+        .filter(|(_, p)| matches_filter(p, filter))
+        .map(|(idx, _)| idx)
+        .collect()
+}
+
+/// `None` if the filter hides it, which happens only when nothing matches.
+fn active_visible_profile(state: &State) -> Option<&Profile> {
+    (state.profiles.get(state.active_profile_idx))
+        .filter(|p| matches_filter(p, current_profile_filter(state)))
+}
+
+/// If the selected profile is hidden by the filter or was deleted, selects the next visible
+/// one, or the last one if there's none after it.
+pub fn select_visible_profile(state: &mut State) {
+    let visible = visible_profile_indices(state);
+    let next = (visible.iter()).find(|&&idx| idx >= state.active_profile_idx);
+    match next.or(visible.last()) {
+        Some(&idx) => select_profile(state, idx),
+        None => {
+            let last_idx = state.profiles.len().saturating_sub(1);
+            state.active_profile_idx = state.active_profile_idx.min(last_idx);
+        }
     }
 }
 
-/// Moves to the same row on the previous/next page, or the last profile if that row is empty.
-fn handle_profile_swap(state: &mut State, offset: i32) {
-    if state.profiles.is_empty() {
-        return;
+fn select_profile(state: &mut State, idx: usize) {
+    state.active_profile_idx = idx;
+    let profile = &mut state.profiles[idx];
+    if !profile.is_initialized {
+        profile.invalidate();
     }
-    let new_idx = wrap_index_offset(state.active_profile_idx, offset, state.profiles.len());
-    state.profiles.swap(state.active_profile_idx, new_idx);
-    state.active_profile_idx = new_idx;
+}
+
+/// The visible profile `offset` rows away from the selected one, wrapping around.
+fn visible_neighbor(state: &State, offset: i32) -> Option<usize> {
+    let visible = visible_profile_indices(state);
+    let position = (visible.iter()).position(|&idx| idx == state.active_profile_idx)?;
+    Some(visible[wrap_index_offset(position, offset, visible.len())])
+}
+
+fn handle_profile_nav(state: &mut State, offset: i32) {
+    if let Some(idx) = visible_neighbor(state, offset) {
+        select_profile(state, idx);
+    }
+}
+
+fn handle_profile_swap(state: &mut State, offset: i32) {
+    if let Some(idx) = visible_neighbor(state, offset) {
+        state.profiles.swap(state.active_profile_idx, idx);
+        state.active_profile_idx = idx;
+    }
 }
 
 pub fn create_new_profile(state: &State) -> Profile {
@@ -1177,4 +1289,76 @@ fn profile_details(profile: &Profile) -> [String; 3] {
 pub fn format_playtime(duration: Duration) -> String {
     let minutes = duration.as_secs() / 60;
     format!("{}h {:02}m", minutes / 60, minutes % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    fn state_with_profiles(titles: &[&str]) -> State {
+        let profiles = titles.iter().map(|title| {
+            let mut profile = Profile::default();
+            profile.set_title(title);
+            profile
+        });
+        State {
+            profiles: profiles.collect(),
+            ..Default::default()
+        }
+    }
+
+    fn rendered(state: &State, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| render_main_screen(state, f)).unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn navigation_and_selection_skip_filtered_out_profiles() {
+        let mut state = state_with_profiles(&["Doom", "Heretic", "DOOM 2", "Hexen"]);
+        state.active_profile_idx = 1;
+        state.profile_filter = "doom".into();
+        select_visible_profile(&mut state);
+        assert_eq!(state.active_profile_idx, 2);
+        handle_profile_nav(&mut state, 1);
+        assert_eq!(state.active_profile_idx, 0);
+        handle_profile_nav(&mut state, -1);
+        assert_eq!(state.active_profile_idx, 2);
+
+        state.profile_filter = "zzz".into();
+        select_visible_profile(&mut state);
+        assert!(active_visible_profile(&state).is_none());
+        handle_profile_nav(&mut state, 1);
+        assert_eq!(state.active_profile_idx, 2);
+    }
+
+    #[test]
+    fn deleting_the_last_visible_profile_selects_the_one_before() {
+        let mut state = state_with_profiles(&["Doom", "Doom 2", "Hexen"]);
+        state.profile_filter = "doom".into();
+        state.profiles.remove(1);
+        state.active_profile_idx = 1;
+        select_visible_profile(&mut state);
+        assert_eq!(state.active_profile_idx, 0);
+    }
+
+    #[test]
+    fn filter_is_shown_on_the_border_and_applied_while_typing() {
+        let mut state = state_with_profiles(&["Doom", "Heretic"]);
+        assert!(rendered(&state, 120, 40).contains("F: Filter  ┘"));
+
+        state.profile_filter_input = Some(TextInput::new("HERE"));
+        select_visible_profile(&mut state);
+        let screen = rendered(&state, 120, 40);
+        assert!(screen.contains("F: Filter: HERE  ┘"), "{screen}");
+        assert!(screen.contains("> Heretic"), "{screen}");
+        assert!(!screen.contains("Doom"), "{screen}");
+
+        state.profile_filter_input = Some(TextInput::new("zzz"));
+        assert!(rendered(&state, 120, 40).contains("No matching profiles"));
+        for (width, height) in [(1, 1), (10, 5), (30, 12)] {
+            rendered(&state, width, height);
+        }
+    }
 }
