@@ -104,6 +104,14 @@ impl Sourceport {
         }
     }
 
+    /// Whether it's a Windows build, which needs Proton.
+    pub fn is_windows_executable(&self) -> bool {
+        let extension = (self.executable_path())
+            .and_then(|path| Path::new(path).extension())
+            .map(|ext| ext.to_string_lossy().to_lowercase());
+        matches!(extension.as_deref(), Some("exe" | "com" | "bat"))
+    }
+
     /// Leading argv: the executable itself, or `flatpak run <id>` in `work_dir`, granting
     /// the sandbox access to it, to the folders holding `game_files` and to its screenshots folder.
     pub fn argv<'a>(

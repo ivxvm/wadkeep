@@ -356,11 +356,7 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
                         {
                             match state.active_screen {
                                 Screen::SourceportFileBrowser => {
-                                    let active_profile =
-                                        &mut state.profiles[state.active_profile_idx];
-                                    let sourceport = Sourceport::Executable(path);
-                                    active_profile.sourceport = Some(sourceport.clone());
-                                    state.last_sourceport = Some(sourceport);
+                                    set_sourceport(state, Sourceport::Executable(path));
                                 }
                                 Screen::IwadFileBrowser => {
                                     let active_profile =

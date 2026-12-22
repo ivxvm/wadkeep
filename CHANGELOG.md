@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Options are now Global options
 - Screenshot and demo folders of a profile are renamed along with it, including when its automatic title changes
 - Profile titles are unique: automatic ones get a number, such as `Vanilla Doom 2 (2)`, and a taken title or folder name is refused
+- Changing the sourceport to one that isn't a Windows executable turns Umu-Run off
 
 ### Fixed
 

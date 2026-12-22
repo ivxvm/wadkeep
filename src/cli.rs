@@ -445,7 +445,7 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
             let current_protonpath = current.umu_protonpath.clone();
             let protonpath = ask_proton(state, &sourceport, current_protonpath.as_deref())?;
             if current_protonpath.is_some() && !proton_applies(&sourceport) {
-                print_warning("umu-run turned off, as it can only run an executable sourceport");
+                print_warning("umu-run turned off, as the sourceport is not a Windows executable");
             }
             let profile = &mut state.profiles[idx];
             profile.umu_protonpath = protonpath;
@@ -917,9 +917,9 @@ fn pick_iwad(state: &State, current: Option<&Option<String>>) -> Result<Option<S
     }
 }
 
-/// umu-run starts executables only, so a flatpak or missing sourceport gets no Proton.
+/// Only Windows builds need Proton.
 fn proton_applies(sourceport: &Option<Sourceport>) -> bool {
-    matches!(sourceport, Some(Sourceport::Executable(_)))
+    (sourceport.as_ref()).is_some_and(Sourceport::is_windows_executable)
 }
 
 /// Proton for `sourceport`, if it applies: picked from the list straight away when there's

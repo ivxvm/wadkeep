@@ -48,8 +48,13 @@ fn current_sourceport(state: &State) -> Option<&Sourceport> {
         .and_then(|p| p.sourceport.as_ref())
 }
 
-fn set_sourceport(state: &mut State, sourceport: Sourceport) {
-    state.profiles[state.active_profile_idx].sourceport = Some(sourceport.clone());
+/// Also turns Proton off if the new sourceport has no use for it.
+pub fn set_sourceport(state: &mut State, sourceport: Sourceport) {
+    let profile = &mut state.profiles[state.active_profile_idx];
+    if !sourceport.is_windows_executable() {
+        profile.umu_protonpath = None;
+    }
+    profile.sourceport = Some(sourceport.clone());
     state.last_sourceport = Some(sourceport);
     state.active_screen = Screen::Main;
 }
@@ -230,5 +235,37 @@ pub fn handle_flatpak_picker_event(event: &Event, state: &mut State) {
 fn handle_nav(idx: &mut usize, total: usize, offset: i32) {
     if total > 0 {
         *idx = wrap_index_offset(*idx, offset, total);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proton_stays_only_with_windows_executables() {
+        let exe = |path: &str| Sourceport::Executable(path.into());
+        let flatpak = Sourceport::Flatpak {
+            flatpak: "org.zdoom.UZDoom".into(),
+            name: None,
+            command: None,
+        };
+        for (sourceport, keeps_proton) in [
+            (exe("/games/nugget-doom.EXE"), true),
+            (exe("/games/dsda-doom-0.30.2-linux-x86_64.appimage"), false),
+            (exe("/usr/bin/woof"), false),
+            (flatpak, false),
+        ] {
+            let mut state = State {
+                profiles: vec![crate::profile::Profile {
+                    umu_protonpath: Some("UMU-Latest".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            set_sourceport(&mut state, sourceport.clone());
+            let has_proton = state.profiles[0].umu_protonpath.is_some();
+            assert_eq!(has_proton, keeps_proton, "{sourceport:?}");
+        }
     }
 }
