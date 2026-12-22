@@ -175,6 +175,39 @@ impl Sourceport {
         .to_lowercase()
     }
 
+    /// "nugget" for nugget-doom.exe; of an unknown port, the first word of its name.
+    pub fn short_name(&self) -> String {
+        // "q-zandronum" comes before "zandronum", which it contains
+        const PORTS: [&str; 13] = [
+            "nugget",
+            "dsda",
+            "woof",
+            "crispy",
+            "chocolate",
+            "prboom",
+            "eternity",
+            "uzdoom",
+            "gzdoom",
+            "lzdoom",
+            "q-zandronum",
+            "zandronum",
+            "odamex",
+        ];
+        let name = self.port_name();
+        if let Some(port) = PORTS.iter().find(|port| name.contains(*port)) {
+            return port.to_string();
+        }
+        let name = match self {
+            Sourceport::Flatpak { command: None, .. } => name.rsplit('.').next().unwrap_or(&name),
+            _ => &name,
+        };
+        (name
+            .split(['-', '_', '.', ' '])
+            .find(|word| !word.is_empty()))
+        .unwrap_or(name)
+        .to_string()
+    }
+
     /// The port's setup tool, `<binary>-setup` beside its binary, as Chocolate and Crispy
     /// ports ship for each game. Checked on every render, so it only looks at files.
     pub fn setup(&self) -> Option<Sourceport> {
@@ -490,6 +523,31 @@ mod tests {
             !flatpak("io.github.fabiangreffrath.Doom", Some("crispy-hexen")).supports_levelstat()
         );
         assert!(!flatpak("org.zdoom.UZDoom", None).supports_levelstat());
+    }
+
+    #[test]
+    fn short_names() {
+        let exe = |p: &str| Sourceport::Executable(p.into()).short_name();
+        let flatpak = |id: &str, command: Option<&str>| {
+            Sourceport::Flatpak {
+                flatpak: id.into(),
+                name: None,
+                command: command.map(String::from),
+            }
+            .short_name()
+        };
+        assert_eq!(exe("/games/nugget-doom.exe"), "nugget");
+        assert_eq!(exe("/usr/bin/dsda-doom"), "dsda");
+        assert_eq!(exe("/opt/Woof-15.0.0-x86_64.AppImage"), "woof");
+        assert_eq!(exe("/usr/bin/edge-classic"), "edge");
+        assert_eq!(flatpak("org.zdoom.UZDoom", None), "uzdoom");
+        assert_eq!(flatpak("com.qzandronum.Q-Zandronum", None), "q-zandronum");
+        assert_eq!(flatpak("net.dengine.Doomsday", None), "doomsday");
+        assert_eq!(flatpak("io.github.fabiangreffrath.Doom", None), "crispy");
+        assert_eq!(
+            flatpak("org.chocolate_doom.ChocolateDoom", Some("chocolate-hexen")),
+            "chocolate"
+        );
     }
 
     #[test]

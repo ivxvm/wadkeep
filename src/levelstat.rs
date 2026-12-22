@@ -1,9 +1,13 @@
 use chrono::prelude::*;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::Path};
+use std::{fs, io, path::Path, sync::LazyLock};
 
 /// Written by the port to its cwd, which is the profile's work dir.
 const LEVELSTAT_FILE: &str = "levelstat.txt";
+
+static LINE_MAP_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*(MAP\d\d|E\dM\d)").unwrap());
 
 /// The port's levelstat output for one session, lines kept verbatim.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +42,12 @@ pub fn read_levelstat(
         .map(String::from)
         .collect();
     Ok((!lines.is_empty()).then_some(LevelstatSession { started_at, lines }))
+}
+
+/// The map a levelstat line is about. Ports add an "s" to its name after a secret exit.
+pub fn levelstat_map(line: &str) -> Option<&str> {
+    let captures = LINE_MAP_REGEX.captures(line)?;
+    Some(captures.get(1)?.as_str())
 }
 
 /// How many sessions from the latest fit whole in `height` rows, each a date header over
@@ -99,5 +109,12 @@ mod tests {
         assert_eq!(fitting_sessions(&sessions, 1), 1);
         assert_eq!(fitting_sessions(&sessions, 0), 0);
         assert_eq!(fitting_sessions(&[], 4), 0);
+    }
+
+    #[test]
+    fn maps_of_lines() {
+        assert_eq!(levelstat_map("MAP01 - 0:07.29 (0:07)"), Some("MAP01"));
+        assert_eq!(levelstat_map("E1M3s - 0:07.29 (0:07)"), Some("E1M3"));
+        assert_eq!(levelstat_map("garbage"), None);
     }
 }

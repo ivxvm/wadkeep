@@ -244,6 +244,12 @@ fn app(config_path: &Path) -> std::io::Result<()> {
     if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
         profile.invalidate();
     }
+    // Saved without maps, e.g. by an earlier version or while their files were missing
+    for profile in (state.profiles.iter_mut()).filter(|p| p.maps.is_empty()) {
+        if !profile.is_initialized {
+            profile.invalidate();
+        }
+    }
     loop {
         state.theme = get_theme(state.color_scheme);
         state

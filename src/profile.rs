@@ -2,6 +2,7 @@ use chrono::prelude::*;
 use crustywad::Wad;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     ops::Range,
     path::{Path, PathBuf},
     process::Command,
@@ -11,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     demos::{Demo, RECORD_NAME},
-    levelstat::LevelstatSession,
+    levelstat::{LevelstatSession, levelstat_map},
     sourceport::Sourceport,
     warp::{WarpOptions, is_map_lump, read_wad_maps, wad_maps, warp_args},
 };
@@ -64,6 +65,10 @@ pub struct Profile {
     pub title: Option<String>,
     /// Persisted so the list can show titles without scanning every profile's WADs on startup.
     pub computed_title: String,
+    /// Map lump names of the primary WAD, else the IWAD; persisted for the same reason.
+    /// Empty if unknown, e.g. with a pk3, whose maps aren't read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub maps: Vec<String>,
     pub sourceport: Option<Sourceport>,
     pub iwad: Option<String>,
     pub files: Vec<String>,
@@ -116,6 +121,10 @@ impl Profile {
         };
         self.primary_file = file.clone();
         self.primary_wad = wad;
+        self.maps = match (&self.primary_file, &self.primary_wad) {
+            (Some(_), None) => Vec::new(),
+            _ => self.warp_maps().1,
+        };
         self.is_initialized = true;
     }
 
@@ -243,6 +252,17 @@ impl Profile {
         self.umu_protonpath.is_some() && self.launch_protonpath().is_none()
     }
 
+    /// The port and how it's run: "nugget", "umu-nugget" or "flatpak-nugget".
+    pub fn short_sourceport_name(&self) -> Option<String> {
+        let sourceport = self.sourceport.as_ref()?;
+        let prefix = match sourceport {
+            Sourceport::Flatpak { .. } => "flatpak-",
+            Sourceport::Executable(_) if self.launch_protonpath().is_some() => "umu-",
+            Sourceport::Executable(_) => "",
+        };
+        Some(format!("{prefix}{}", sourceport.short_name()))
+    }
+
     pub fn supports_levelstat(&self) -> bool {
         (self.sourceport.as_ref()).is_some_and(Sourceport::supports_levelstat)
     }
@@ -256,6 +276,22 @@ impl Profile {
         (self.levelstats.get(sessions).unwrap_or_default())
             .iter()
             .any(|s| s.started_at == demo.recorded_at)
+    }
+
+    /// Completed and total levels, `None` if either can't be known.
+    pub fn level_progress(&self) -> Option<(usize, usize)> {
+        if self.maps.is_empty() || (!self.supports_levelstat() && self.levelstats.is_empty()) {
+            return None;
+        }
+        let completed: HashSet<&str> = (self.levelstats.iter())
+            .flat_map(|s| &s.lines)
+            .filter_map(|l| levelstat_map(l))
+            .collect();
+        // Sessions may be from before the profile's files were changed
+        let completed_count = (self.maps.iter())
+            .filter(|m| completed.contains(m.as_str()))
+            .count();
+        Some((completed_count, self.maps.len()))
     }
 
     /// Maps to warp to and the file they were read from: the primary WAD, else the IWAD.
@@ -373,4 +409,49 @@ fn is_dehacked_patch(path: &str) -> bool {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| ["deh", "bex", "hhe"].contains(&e.to_ascii_lowercase().as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn level_progress() {
+        let session = |lines: &[&str]| LevelstatSession {
+            started_at: Local::now(),
+            lines: lines.iter().map(|l| l.to_string()).collect(),
+        };
+        let mut profile = Profile {
+            maps: ["MAP01", "MAP02", "MAP03"].map(String::from).into(),
+            ..Default::default()
+        };
+        assert_eq!(profile.level_progress(), None);
+        profile.sourceport = Some(Sourceport::Executable("/usr/bin/dsda-doom".into()));
+        assert_eq!(profile.level_progress(), Some((0, 3)));
+        profile.levelstats = vec![
+            session(&["MAP01 - 0:07.29 (0:07)", "MAP02 - 0:09.00 (0:16)"]),
+            session(&[]),
+            session(&["MAP01 - 0:08.63 (0:08)", "MAP30 - 0:08.63 (0:16)"]),
+        ];
+        assert_eq!(profile.level_progress(), Some((2, 3)));
+        profile.maps.clear();
+        assert_eq!(profile.level_progress(), None);
+    }
+
+    #[test]
+    fn short_sourceport_names() {
+        let mut profile = Profile::default();
+        assert_eq!(profile.short_sourceport_name(), None);
+        profile.sourceport = Some(Sourceport::Executable("/games/nugget-doom.exe".into()));
+        assert_eq!(profile.short_sourceport_name().unwrap(), "nugget");
+        profile.umu_protonpath = Some("UMU-Latest".into());
+        assert_eq!(profile.short_sourceport_name().unwrap(), "umu-nugget");
+        // umu-run isn't used for a flatpak
+        profile.sourceport = Some(Sourceport::Flatpak {
+            flatpak: "org.zdoom.UZDoom".into(),
+            name: None,
+            command: None,
+        });
+        assert_eq!(profile.short_sourceport_name().unwrap(), "flatpak-uzdoom");
+    }
 }

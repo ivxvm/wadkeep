@@ -151,6 +151,40 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let mut profiles_list_state = ListState::default().with_selected(Some(selected_row));
     frame.render_widget(profiles_block, main_layout.profiles_area);
     frame.render_stateful_widget(profiles_list, profiles_inner_area, &mut profiles_list_state);
+    // Drawn over the list, as its highlight style would replace the details' color
+    let rows = profiles_inner_area.rows();
+    let details: Vec<[String; 3]> = state.profiles.iter().map(profile_details).collect();
+    // Across all pages, so that columns stay in place when paging
+    let [_, levels_width, playtime_width] =
+        [0, 1, 2].map(|column| details.iter().map(|d| d[column].len()).max().unwrap_or(0));
+    // From the most columns to the fewest, each as text by row
+    let page_details = details.iter().skip(page_start).take(page_size);
+    let column_sets: [Vec<String>; 3] = [
+        (page_details.clone())
+            .map(|[sourceport, levels, playtime]| {
+                format!("{sourceport}  {levels:>levels_width$}  {playtime:>playtime_width$}")
+            })
+            .collect(),
+        (page_details.clone())
+            .map(|[_, levels, playtime]| format!("{levels}  {playtime:>playtime_width$}"))
+            .collect(),
+        page_details.map(|[_, levels, _]| levels.clone()).collect(),
+    ];
+    let fits = |(profile, text): (&Profile, &String)| {
+        const GAP: usize = 2;
+        let title_width = Span::raw(profile.display_title()).width();
+        HIGHLIGHT_SYMBOL.len() + title_width + GAP + Span::raw(text).width()
+            <= profiles_inner_area.width as usize
+    };
+    // A column is shown only if it fits in every row of the page
+    let fitting = (column_sets.iter())
+        .find(|texts| state.profiles[page_start..].iter().zip(*texts).all(fits));
+    for (row, (text, row_area)) in fitting.into_iter().flatten().zip(rows).enumerate() {
+        if state.title_input.is_none() || row != selected_row {
+            let line = Line::from(text.as_str().set_style(state.theme.placeholder));
+            frame.render_widget(line.right_aligned(), row_area);
+        }
+    }
     if let Some(input) = &state.title_input
         && let Some(row_area) = profiles_inner_area.rows().nth(selected_row)
     {
@@ -296,22 +330,21 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         .padding(Padding::uniform(1))
         .title(" Stats ".set_style(state.theme.block_header));
     frame.render_widget(&stats_block, stats_area);
+    let playtime = |of: fn(&Profile) -> Duration| {
+        active_profile.map_or_else(|| "-".to_string(), |p| format_playtime(of(p)))
+    };
+    let last_playtime = playtime(|p| p.last_session_playtime);
+    let total_playtime = playtime(|p| p.total_playtime);
+    let playtime_width = last_playtime.len().max(total_playtime.len());
     frame.render_widget(
         List::new(vec![
             Line::from(vec![
                 "Last session:   ".into(),
-                active_profile
-                    .map_or_else(
-                        || "-".to_string(),
-                        |p| format_playtime(p.last_session_playtime),
-                    )
-                    .set_style(state.theme.stat_secondary),
+                format!("{last_playtime:>playtime_width$}").set_style(state.theme.stat_secondary),
             ]),
             Line::from(vec![
                 "Total playtime: ".into(),
-                active_profile
-                    .map_or_else(|| "-".to_string(), |p| format_playtime(p.total_playtime))
-                    .set_style(state.theme.stat_primary),
+                format!("{total_playtime:>playtime_width$}").set_style(state.theme.stat_primary),
             ]),
             Line::from(vec![]),
             Line::from(vec![
@@ -1130,8 +1163,18 @@ fn sort_profiles(state: &mut State) {
     }
 }
 
+/// Sourceport, completed levels and total playtime: "umu-nugget", "1/12", "2h 03m".
+fn profile_details(profile: &Profile) -> [String; 3] {
+    let unknown = || "-".to_string();
+    [
+        profile.short_sourceport_name().unwrap_or_else(unknown),
+        (profile.level_progress())
+            .map_or_else(unknown, |(completed, total)| format!("{completed}/{total}")),
+        format_playtime(profile.total_playtime),
+    ]
+}
+
 pub fn format_playtime(duration: Duration) -> String {
     let minutes = duration.as_secs() / 60;
-    let hours = minutes / 60;
-    format!("{}h {}m", hours, minutes - hours * 60)
+    format!("{}h {:02}m", minutes / 60, minutes % 60)
 }
