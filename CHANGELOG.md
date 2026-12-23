@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-23
 
 ### Added
 
@@ -30,9 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deleting or editing a file crashed if a further one was selected in another profile before
 - `wadkeep run` and `wadkeep cmd` ignored the complevel the WAD declares when recording
 - Files with an upper-case extension, such as `MOD.WAD`, weren't used for the profile's title, map list and level progress
-- Copying the commandline crashed without a clipboard available, such as over SSH
+- Copying the commandline crashed without a clipboard available
 - The TUI crashed if the config couldn't be saved
 - `bfgdoom.wad` got the wrong complevel number for Vanilla, and profiles of it, `bfgdoom2.wad` and `doom2f.wad` were titled after the file instead of the game
+- Level names replaced by DEHACKED weren't shown with Heretic IWADs named differently, such as `heretic-v13.wad`
 
 ## [1.2.0] - 2026-12-22
 
