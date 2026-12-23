@@ -323,7 +323,29 @@ mod tests {
         ] {
             assert_eq!(counted.get(&id).copied(), expected, "{id}");
         }
-        assert!(counted_things("/g/hexen.wad", &[], &[]).is_none());
+    }
+
+    #[test]
+    fn counted_things_by_game() {
+        const IMP: u16 = 3001;
+        const GARGOYLE: u16 = 66;
+        for (iwad, counted_monster) in [
+            ("/g/doom.wad", Some(IMP)),
+            ("/g/chex.wad", Some(IMP)),
+            ("/g/My Game.wad", Some(IMP)),
+            ("/g/HERETIC.WAD", Some(GARGOYLE)),
+            ("/g/heretic-v13.wad", Some(GARGOYLE)),
+            ("/g/hexen.wad", None),
+            ("/g/Hexen-1.1.wad", None),
+            ("/g/strife1.wad", None),
+        ] {
+            let counted = counted_things(iwad, &[], &[]);
+            let monster = counted.map(|counted| {
+                let is_monster = |id: &u16| counted.get(id) == Some(&Counted::Monster);
+                *[IMP, GARGOYLE].iter().find(|id| is_monster(id)).unwrap()
+            });
+            assert_eq!(monster, counted_monster, "{iwad}");
+        }
     }
 
     #[test]

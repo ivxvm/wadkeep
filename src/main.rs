@@ -18,6 +18,7 @@ mod cli;
 mod complevel;
 mod components;
 mod demos;
+mod game;
 mod helpers;
 mod launch;
 mod levelstat;
