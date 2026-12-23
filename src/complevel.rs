@@ -2,6 +2,11 @@ use crustywad::Wad;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+use crate::{
+    game::{Game, iwad_game},
+    maptexts::is_wad,
+};
+
 /// Engine behavior a WAD is made for, which demos are tied to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Complevel {
@@ -34,9 +39,9 @@ pub fn complevel_name(complevel: Complevel) -> &'static str {
 /// Value for `-complevel`. Numeric, as not every port and version knows the names.
 pub fn complevel_arg(complevel: Complevel, iwad: &str) -> &'static str {
     match complevel {
-        Complevel::Vanilla => match iwad_stem(iwad).as_str() {
-            "doom" | "doomu" | "doom1" | "bfgdoom" | "freedoom1" | "chex" => "3",
-            "tnt" | "plutonia" => "4",
+        Complevel::Vanilla => match iwad_game(iwad) {
+            Game::Doom | Game::Chex => "3",
+            Game::Tnt | Game::Plutonia => "4",
             _ => "2",
         },
         Complevel::Boom => "9",
@@ -59,18 +64,14 @@ pub fn complevel_from_arg(value: &str) -> Option<Complevel> {
 
 /// Ports run these games with a fixed complevel.
 pub fn has_fixed_complevel(iwad: &str) -> bool {
-    let stem = iwad_stem(iwad);
-    stem.starts_with("heretic") || stem.starts_with("hexen")
+    matches!(iwad_game(iwad), Game::Heretic | Game::Hexen)
 }
 
 /// From the COMPLVL lump of the last of `paths` that has one, as later WADs override earlier.
 pub fn read_wad_complevel<'a>(
     paths: impl DoubleEndedIterator<Item = &'a str>,
 ) -> Option<Complevel> {
-    let is_wad = |path: &&str| {
-        (Path::new(path).extension()).is_some_and(|ext| ext.eq_ignore_ascii_case("wad"))
-    };
-    paths.rev().filter(is_wad).find_map(|path| {
+    paths.rev().filter(|path| is_wad(path)).find_map(|path| {
         let wad = Wad::from_path_mapped(Path::new(path)).ok()?;
         let lump = wad.lumps().iter().rfind(|l| l.name() == "COMPLVL")?;
         Some(parse_complevel(wad.lump_data(lump)))
@@ -85,12 +86,6 @@ fn parse_complevel(lump: &[u8]) -> Option<Complevel> {
         b"mbf21" => Some(Complevel::Mbf21),
         _ => None,
     }
-}
-
-fn iwad_stem(iwad: &str) -> String {
-    (Path::new(iwad).file_stem())
-        .map(|s| s.to_string_lossy().to_lowercase())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

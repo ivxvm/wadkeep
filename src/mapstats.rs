@@ -5,12 +5,10 @@ use crustywad::{
     Wad,
     map::{MapFormat, MapGroup, detect_map_format},
 };
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::Path,
-};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::{
+    game::{Game, iwad_game},
     maptexts::{ThingPatch, is_wad},
     warp::is_map_lump,
 };
@@ -113,14 +111,11 @@ fn counted_things(
     patches: &[ThingPatch],
     extra_args: &[String],
 ) -> Option<HashMap<u16, Counted>> {
-    let stem = Path::new(iwad)
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    if stem.starts_with("hexen") || stem.starts_with("strife") {
+    let game = iwad_game(iwad);
+    if matches!(game, Game::Hexen | Game::Strife) {
         return None;
     }
-    let is_heretic = stem.starts_with("heretic");
+    let is_heretic = game == Game::Heretic;
     let (ids, monsters, items) = match is_heretic {
         true => (&HERETIC_THING_IDS[..], HERETIC_MONSTERS, HERETIC_ITEMS),
         false => (&DOOM_THING_IDS[..], DOOM_MONSTERS, DOOM_ITEMS),

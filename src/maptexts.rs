@@ -11,7 +11,10 @@ use std::{
     sync::LazyLock,
 };
 
-use crate::warp::is_map_lump;
+use crate::{
+    game::{Game, has_builtin_names, iwad_game},
+    warp::is_map_lump,
+};
 
 /// "level 1: ", "E1M1:  ", "MAP01: ", repeating what the list already shows
 static NAME_PREFIX_REGEX: LazyLock<Regex> =
@@ -38,96 +41,65 @@ static DEHACKED_THING_REGEX: LazyLock<Regex> =
 static DEHACKED_PAR_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^par\s+(\d+)\s+(\d+)(?:\s+(\d+))?").unwrap());
 
-/// Decides which DEHACKED strings name the maps and which names are built in.
-#[derive(Clone, Copy, PartialEq)]
-enum Game {
-    Doom,
-    Doom2,
-    Plutonia,
-    Tnt,
-    Heretic,
-    Other,
+/// Prefix of the DEHACKED keys naming MAPxx maps: HUSTR_, PHUSTR_ or THUSTR_.
+fn hustr_prefix(game: Game) -> &'static str {
+    match game {
+        Game::Plutonia => "P",
+        Game::Tnt => "T",
+        _ => "",
+    }
 }
 
-impl Game {
-    /// Also whether the IWAD is an original one, whose names are built in rather than in it.
-    fn of_iwad(iwad: &str) -> (Self, bool) {
-        let stem = Path::new(iwad)
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
-        match stem.as_str() {
-            "doom" | "doomu" | "doom1" | "bfgdoom" => (Self::Doom, true),
-            "doom2" | "doom2f" | "bfgdoom2" => (Self::Doom2, true),
-            "plutonia" => (Self::Plutonia, true),
-            "tnt" => (Self::Tnt, true),
-            "heretic" | "heretic1" => (Self::Heretic, true),
-            "freedoom1" => (Self::Doom, false),
-            "freedoom2" | "freedm" => (Self::Doom2, false),
-            _ => (Self::Other, false),
+/// A built-in name as the ports have it, e.g. "level 7: dead simple" for "Dead Simple".
+fn original_name(game: Game, map: &str, name: &str) -> String {
+    match game {
+        Game::Doom2 | Game::Plutonia | Game::Tnt => {
+            let number = map.trim_start_matches("MAP").trim_start_matches('0');
+            format!("level {number}: {}", name.to_lowercase())
         }
+        Game::Heretic => format!("{map}:  {}", name.to_uppercase()),
+        _ => format!("{map}: {name}"),
     }
+}
 
-    /// Prefix of the DEHACKED keys naming MAPxx maps: HUSTR_, PHUSTR_ or THUSTR_.
-    fn hustr_prefix(self) -> &'static str {
-        match self {
-            Self::Plutonia => "P",
-            Self::Tnt => "T",
-            _ => "",
-        }
+/// `(map, name)` as the ports have them built in, capitalized for display.
+fn builtin_names(game: Game) -> Vec<(String, &'static str)> {
+    let numbered = |names: &'static [&'static str]| {
+        (names.iter().enumerate())
+            .map(|(i, name)| (format!("MAP{:02}", i + 1), *name))
+            .collect()
+    };
+    let episodic = |episodes: &'static [[&'static str; 9]]| {
+        (episodes.iter().enumerate())
+            .flat_map(|(e, maps)| {
+                (maps.iter().enumerate())
+                    .map(move |(m, name)| (format!("E{}M{}", e + 1, m + 1), *name))
+            })
+            .collect()
+    };
+    match game {
+        Game::Doom => episodic(&DOOM),
+        Game::Doom2 => numbered(&DOOM2),
+        Game::Plutonia => numbered(&PLUTONIA),
+        Game::Tnt => numbered(&TNT),
+        Game::Heretic => episodic(&HERETIC),
+        _ => Vec::new(),
     }
+}
 
-    /// A built-in name as the ports have it, e.g. "level 7: dead simple" for "Dead Simple".
-    fn original_name(self, map: &str, name: &str) -> String {
-        match self {
-            Self::Doom2 | Self::Plutonia | Self::Tnt => {
-                let number = map.trim_start_matches("MAP").trim_start_matches('0');
-                format!("level {number}: {}", name.to_lowercase())
-            }
-            Self::Heretic => format!("{map}:  {}", name.to_uppercase()),
-            Self::Doom | Self::Other => format!("{map}: {name}"),
-        }
-    }
-
-    /// `(map, name)` as the ports have them built in, capitalized for display.
-    fn builtin_names(self) -> Vec<(String, &'static str)> {
-        let numbered = |names: &'static [&'static str]| {
-            (names.iter().enumerate())
-                .map(|(i, name)| (format!("MAP{:02}", i + 1), *name))
-                .collect()
-        };
-        let episodic = |episodes: &'static [[&'static str; 9]]| {
-            (episodes.iter().enumerate())
-                .flat_map(|(e, maps)| {
-                    (maps.iter().enumerate())
-                        .map(move |(m, name)| (format!("E{}M{}", e + 1, m + 1), *name))
-                })
-                .collect()
-        };
-        match self {
-            Self::Doom => episodic(&DOOM),
-            Self::Doom2 => numbered(&DOOM2),
-            Self::Plutonia => numbered(&PLUTONIA),
-            Self::Tnt => numbered(&TNT),
-            Self::Heretic => episodic(&HERETIC),
-            Self::Other => Vec::new(),
-        }
-    }
-
-    /// `(map, seconds)` as the ports have them built in; Plutonia and TNT get Doom 2's.
-    fn builtin_pars(self) -> Vec<(String, u32)> {
-        match self {
-            Self::Doom => (DOOM_PARS.iter().enumerate())
-                .flat_map(|(e, pars)| {
-                    (pars.iter().enumerate())
-                        .map(move |(m, par)| (format!("E{}M{}", e + 1, m + 1), *par))
-                })
-                .collect(),
-            Self::Doom2 | Self::Plutonia | Self::Tnt => (DOOM2_PARS.iter().enumerate())
-                .map(|(i, par)| (format!("MAP{:02}", i + 1), *par))
-                .collect(),
-            Self::Heretic | Self::Other => Vec::new(),
-        }
+/// `(map, seconds)` as the ports have them built in; Plutonia and TNT get Doom 2's.
+fn builtin_pars(game: Game) -> Vec<(String, u32)> {
+    match game {
+        Game::Doom => (DOOM_PARS.iter().enumerate())
+            .flat_map(|(e, pars)| {
+                (pars.iter().enumerate())
+                    .map(move |(m, par)| (format!("E{}M{}", e + 1, m + 1), *par))
+            })
+            .collect(),
+        Game::Doom2 | Game::Plutonia | Game::Tnt => (DOOM2_PARS.iter().enumerate())
+            .map(|(i, par)| (format!("MAP{:02}", i + 1), *par))
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -155,9 +127,9 @@ impl Found {
             }
         }
         // A Text block renames a map by replacing its original name
-        let originals: Vec<(String, String)> = (game.builtin_names().into_iter())
+        let originals: Vec<(String, String)> = (builtin_names(game).into_iter())
             .map(|(map, name)| {
-                let original = game.original_name(&map, name);
+                let original = original_name(game, &map, name);
                 (map, original)
             })
             .collect();
@@ -198,7 +170,7 @@ fn dehacked_key_map(key: &str, game: Game) -> Option<String> {
         return Some(map.as_str().to_string());
     }
     let number: u32 = caps[3].parse().ok()?;
-    (&caps[2] == game.hustr_prefix()).then(|| format!("MAP{number:02}"))
+    (&caps[2] == hustr_prefix(game)).then(|| format!("MAP{number:02}"))
 }
 
 fn strip_name_prefix(name: &str) -> String {
@@ -227,7 +199,7 @@ pub fn is_wad(path: &str) -> bool {
 /// which they also show for maps replaced without a name. Built-in par times aren't used for
 /// replaced maps, which they say nothing about.
 pub fn read_map_texts(iwad: Option<&str>, files: &[String]) -> MapTexts {
-    let (game, is_original_iwad) = iwad.map_or((Game::Other, false), Game::of_iwad);
+    let game = iwad.map_or(Game::Other, iwad_game);
     let mut found = Found::default();
     let mut replaced_maps = HashSet::new();
     for path in iwad.into_iter().chain(files.iter().map(String::as_str)) {
@@ -252,8 +224,8 @@ pub fn read_map_texts(iwad: Option<&str>, files: &[String]) -> MapTexts {
             _ => {}
         }
     }
-    let (builtin, builtin_pars) = match is_original_iwad {
-        true => (game.builtin_names(), game.builtin_pars()),
+    let (builtin, builtin_pars) = match iwad.is_some_and(has_builtin_names) {
+        true => (builtin_names(game), builtin_pars(game)),
         false => (Vec::new(), Vec::new()),
     };
     let mut pars: HashMap<String, u32> = (builtin_pars.into_iter())

@@ -1,3 +1,78 @@
+//! What an IWAD's file name says about the game.
+
+use std::path::Path;
+
+/// The game an IWAD is for, or the one it's based on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Game {
+    Doom,
+    Doom2,
+    Plutonia,
+    Tnt,
+    Chex,
+    Heretic,
+    Hexen,
+    Strife,
+    Other,
+}
+
+pub fn iwad_game(iwad: &str) -> Game {
+    match iwad_stem(iwad).as_str() {
+        "doom" | "doomu" | "doom1" | "bfgdoom" | "freedoom1" => Game::Doom,
+        "doom2" | "doom2f" | "bfgdoom2" | "freedoom2" | "freedm" => Game::Doom2,
+        "plutonia" => Game::Plutonia,
+        "tnt" => Game::Tnt,
+        "chex" => Game::Chex,
+        // Also named like "heretic1", "strife1" or with a version
+        stem if stem.starts_with("heretic") => Game::Heretic,
+        stem if stem.starts_with("hexen") => Game::Hexen,
+        stem if stem.starts_with("strife") => Game::Strife,
+        _ => Game::Other,
+    }
+}
+
+/// Whether the ports have the IWAD's level names and par times built in.
+pub fn has_builtin_names(iwad: &str) -> bool {
+    match iwad_game(iwad) {
+        Game::Doom | Game::Doom2 => {
+            !["freedoom1", "freedoom2", "freedm"].contains(&iwad_stem(iwad).as_str())
+        }
+        Game::Plutonia | Game::Tnt => true,
+        Game::Heretic => ["heretic", "heretic1"].contains(&iwad_stem(iwad).as_str()),
+        Game::Chex | Game::Hexen | Game::Strife | Game::Other => false,
+    }
+}
+
+/// More specific than `iwad_game`, `None` for an unknown one.
+pub fn iwad_title(iwad: &str) -> Option<&'static str> {
+    Some(match iwad_stem(iwad).as_str() {
+        "doom" | "doomu" => "Doom",
+        "doom1" => "Doom Shareware",
+        "bfgdoom" => "Doom BFG Edition",
+        "doom2" => "Doom 2",
+        "doom2f" => "Doom 2 French",
+        "bfgdoom2" => "Doom 2 BFG Edition",
+        "tnt" => "TNT: Evilution",
+        "plutonia" => "Plutonia",
+        "heretic" => "Heretic",
+        "heretic1" => "Heretic Shareware",
+        "hexen" => "Hexen",
+        "strife1" => "Strife",
+        "chex" => "Chex Quest",
+        "freedoom1" => "Freedoom Phase 1",
+        "freedoom2" => "Freedoom Phase 2",
+        "freedm" => "FreeDM",
+        "hacx" => "Hacx",
+        _ => return None,
+    })
+}
+
+fn iwad_stem(iwad: &str) -> String {
+    (Path::new(iwad).file_stem())
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{

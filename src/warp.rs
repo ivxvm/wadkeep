@@ -3,7 +3,10 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::LazyLock};
 
-use crate::complevel::Complevel;
+use crate::{
+    complevel::Complevel,
+    game::{Game, iwad_game},
+};
 
 static MAP_LUMP_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(MAP\d\d|E\dM\d)$").unwrap());
@@ -115,16 +118,10 @@ pub fn skill_name(skill: u8, iwad: Option<&str>) -> Option<&'static str> {
         "Thou art a smite-meister",
         "Black plague possesses thee",
     ];
-    let iwad_stem = iwad
-        .and_then(|i| Path::new(i).file_stem())
-        .map(|s| s.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let names = if iwad_stem.starts_with("heretic") {
-        HERETIC
-    } else if iwad_stem.starts_with("hexen") || iwad_stem.starts_with("strife") {
-        return None;
-    } else {
-        DOOM
+    let names = match iwad.map_or(Game::Other, iwad_game) {
+        Game::Heretic => HERETIC,
+        Game::Hexen | Game::Strife => return None,
+        _ => DOOM,
     };
     names.get(usize::from(skill).checked_sub(1)?).copied()
 }

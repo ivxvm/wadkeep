@@ -15,6 +15,7 @@ use crate::{
         Complevel, complevel_arg, complevel_from_arg, has_fixed_complevel, read_wad_complevel,
     },
     demos::{Demo, RECORD_NAME},
+    game::iwad_title,
     levelstat::{LevelstatSession, levelstat_map},
     maptexts::is_wad,
     sourceport::{Longtics, Sourceport},
@@ -123,16 +124,16 @@ impl Profile {
             file_stem(file).to_string()
         } else if self.files.is_empty() {
             match &self.iwad {
-                Some(iwad) => format!("Vanilla {}", iwad_game_name(iwad)),
+                Some(iwad) => format!("Vanilla {}", iwad_display_title(iwad)),
                 None => "New profile".to_string(),
             }
         } else {
             // Mods without maps: name them after the base game they modify
             self.iwad
                 .as_deref()
-                .map(iwad_game_name)
+                .map(iwad_display_title)
                 .into_iter()
-                .chain(self.files.iter().map(|f| file_stem(f).to_string()))
+                .chain(self.files.iter().map(|f| file_stem(f)))
                 .collect::<Vec<_>>()
                 .join(" + ")
         };
@@ -593,29 +594,8 @@ fn file_stem(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-fn iwad_game_name(iwad: &str) -> String {
-    let stem = file_stem(iwad);
-    match stem.to_ascii_lowercase().as_str() {
-        "doom" | "doomu" => "Doom",
-        "doom1" => "Doom Shareware",
-        "bfgdoom" => "Doom BFG Edition",
-        "doom2" => "Doom 2",
-        "doom2f" => "Doom 2 French",
-        "bfgdoom2" => "Doom 2 BFG Edition",
-        "tnt" => "TNT: Evilution",
-        "plutonia" => "Plutonia",
-        "heretic" => "Heretic",
-        "heretic1" => "Heretic Shareware",
-        "hexen" => "Hexen",
-        "strife1" => "Strife",
-        "chex" => "Chex Quest",
-        "freedoom1" => "Freedoom Phase 1",
-        "freedoom2" => "Freedoom Phase 2",
-        "freedm" => "FreeDM",
-        "hacx" => "Hacx",
-        _ => stem,
-    }
-    .to_string()
+fn iwad_display_title(iwad: &str) -> &str {
+    iwad_title(iwad).unwrap_or(file_stem(iwad))
 }
 
 fn find_primary_game_file(paths: &[String]) -> (Option<String>, Option<Wad>) {
