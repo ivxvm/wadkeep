@@ -39,3 +39,198 @@ pub fn render_file_browser_screen(state: &State, frame: &mut Frame) {
     frame.render_widget_ref(state.file_explorer.widget(), explorer_area);
     render_hints(frame, hints_area, &state.theme, hints);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{handle_event, profile::Profile, render, screens::Screen, sourceport::Sourceport};
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::{
+        DefaultTerminal, Terminal, TerminalOptions, Viewport,
+        backend::{CrosstermBackend, TestBackend},
+        layout::Rect,
+    };
+    use std::{fs, path::PathBuf};
+
+    const MAIN: Screen = Screen::Main;
+    const ALT: KeyModifiers = KeyModifiers::ALT;
+    const NONE: KeyModifiers = KeyModifiers::NONE;
+
+    /// Passed to handlers, which don't draw to it
+    fn unused_terminal() -> DefaultTerminal {
+        let viewport = Viewport::Fixed(Rect::new(0, 0, 80, 24));
+        let backend = CrosstermBackend::new(std::io::stdout());
+        Terminal::with_options(backend, TerminalOptions { viewport }).unwrap()
+    }
+
+    fn press(state: &mut State, code: KeyCode, modifiers: KeyModifiers) {
+        let event = Event::Key(KeyEvent::new(code, modifiers));
+        handle_event(&event, state, &mut unused_terminal());
+    }
+
+    fn is_browsing(state: &State) -> bool {
+        let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        terminal.draw(|frame| render(state, frame)).unwrap();
+        terminal.backend().to_string().contains("Toggle Hidden")
+    }
+
+    /// On `screen` of a profile with everything set, then `key` pressed to open a browser.
+    fn browsing(screen: Screen, key: char, modifiers: KeyModifiers) -> State {
+        let mut state = State {
+            profiles: vec![Profile {
+                title: Some("Doom".into()),
+                sourceport: Some(Sourceport::Executable("/old/woof".into())),
+                iwad: Some("/old/doom2.wad".into()),
+                files: vec!["/old/a.wad".into(), "/old/b.wad".into()],
+                external_demos: vec!["/old/a.lmp".into(), "/old/b.lmp".into()],
+                ..Default::default()
+            }],
+            profile_iwads: vec![("/old/doom2.wad".into(), 1)],
+            screenshot_folder: "/old/shots".into(),
+            demo_folder: "/old/demos".into(),
+            active_screen: screen,
+            ..Default::default()
+        };
+        assert!(!is_browsing(&state));
+        press(&mut state, KeyCode::Char(key), modifiers);
+        assert!(is_browsing(&state), "{key}");
+        state
+    }
+
+    fn enter_path(state: &mut State, path: &str) {
+        state.file_explorer_path.clear();
+        for c in path.chars() {
+            press(state, KeyCode::Char(c), NONE);
+        }
+        press(state, KeyCode::Enter, NONE);
+    }
+
+    /// A folder with a "sub" one and "new.wad" in it, which the caller removes.
+    fn test_folder(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("wadkeep-browser-{name}-{}", std::process::id()));
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("new.wad"), b"x").unwrap();
+        dir
+    }
+
+    #[test]
+    fn esc_goes_back_without_changes() {
+        for (screen, key, modifiers, back) in [
+            (
+                Screen::SourceportPicker,
+                '1',
+                NONE,
+                Screen::SourceportPicker,
+            ),
+            (Screen::IwadPicker, '1', NONE, Screen::IwadPicker),
+            (Screen::FileManager, 'a', NONE, Screen::FileManager),
+            (Screen::FileManager, 'e', NONE, Screen::FileManager),
+            (Screen::DemoManager, 'a', NONE, Screen::DemoManager),
+            (Screen::DemoManager, 'e', NONE, Screen::DemoManager),
+            (MAIN, 's', ALT, MAIN),
+            (MAIN, 'd', ALT, MAIN),
+        ] {
+            let mut state = browsing(screen, key, modifiers);
+            press(&mut state, KeyCode::Delete, NONE);
+            // Only folder browsers have something to clear, and close then
+            assert_eq!(is_browsing(&state), back != MAIN);
+            let mut state = match back {
+                Screen::Main => browsing(MAIN, key, modifiers),
+                _ => state,
+            };
+            press(&mut state, KeyCode::Esc, NONE);
+            assert!(!is_browsing(&state));
+            assert!(state.active_screen == back, "{key} {back:?}");
+            let profile = &state.profiles[0];
+            assert_eq!(profile.iwad.as_deref(), Some("/old/doom2.wad"));
+            assert_eq!(profile.files, ["/old/a.wad", "/old/b.wad"]);
+            assert_eq!(profile.external_demos, ["/old/a.lmp", "/old/b.lmp"]);
+            assert_eq!(state.screenshot_folder, "/old/shots");
+            assert_eq!(state.demo_folder, "/old/demos");
+        }
+        // The IWAD picker is skipped without IWADs to pick from
+        let mut state = browsing(Screen::IwadPicker, '1', NONE);
+        state.profile_iwads.clear();
+        press(&mut state, KeyCode::Esc, NONE);
+        assert!(state.active_screen == MAIN);
+    }
+
+    #[test]
+    fn enter_opens_folders_and_selects_files() {
+        let dir = test_folder("files");
+        let folder = dir.join("sub").display().to_string();
+        let path = dir.join("new.wad").display().to_string();
+        let select = |screen, key| {
+            let mut state = browsing(screen, key, NONE);
+            enter_path(&mut state, "/missing/new.wad");
+            assert!(is_browsing(&state));
+            enter_path(&mut state, &folder);
+            assert!(is_browsing(&state));
+            assert_eq!(state.file_explorer_path, format!("{folder}/"));
+            enter_path(&mut state, &path);
+            assert!(!is_browsing(&state));
+            state
+        };
+
+        let state = select(Screen::SourceportPicker, '1');
+        let sourceport = Some(Sourceport::Executable(path.clone()));
+        assert!(state.active_screen == MAIN);
+        assert_eq!(state.profiles[0].sourceport, sourceport);
+        assert_eq!(state.last_sourceport, sourceport);
+
+        let state = select(Screen::IwadPicker, '1');
+        assert!(state.active_screen == MAIN);
+        assert_eq!(state.profiles[0].iwad.as_ref(), Some(&path));
+        assert_eq!(state.last_iwad_path.as_ref(), Some(&path));
+
+        let state = select(Screen::FileManager, 'a');
+        assert!(state.active_screen == Screen::FileManager);
+        assert_eq!(state.profiles[0].files, ["/old/a.wad", "/old/b.wad", &path]);
+        assert_eq!(state.active_file_idx, 2);
+        assert_eq!(state.last_file_path.as_ref(), Some(&path));
+
+        let state = select(Screen::FileManager, 'e');
+        assert!(state.active_screen == Screen::FileManager);
+        assert_eq!(state.profiles[0].files, [&path, "/old/b.wad"]);
+        assert_eq!(state.active_file_idx, 0);
+        assert_eq!(state.last_file_path.as_ref(), Some(&path));
+
+        let state = select(Screen::DemoManager, 'a');
+        let demos = &state.profiles[0].external_demos;
+        assert!(state.active_screen == Screen::DemoManager);
+        assert_eq!(*demos, ["/old/a.lmp", "/old/b.lmp", &path]);
+        assert_eq!(state.active_demo_idx, 2);
+        assert_eq!(state.last_demo_path.as_ref(), Some(&path));
+
+        let state = select(Screen::DemoManager, 'e');
+        assert!(state.active_screen == Screen::DemoManager);
+        assert_eq!(state.profiles[0].external_demos, [&path, "/old/b.lmp"]);
+        assert_eq!(state.active_demo_idx, 0);
+        assert_eq!(state.last_demo_path.as_ref(), Some(&path));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn folder_browsers_select_and_clear_folders() {
+        let dir = test_folder("folders");
+        let folder = dir.join("sub").display().to_string();
+        let folders =
+            |state: &State| [&state.screenshot_folder, &state.demo_folder].map(Clone::clone);
+        for (key, selected, cleared) in [
+            ('s', [&folder, "/old/demos"], ["", "/old/demos"]),
+            ('d', ["/old/shots", &folder], ["/old/shots", ""]),
+        ] {
+            let mut state = browsing(MAIN, key, ALT);
+            enter_path(&mut state, &folder);
+            assert!(state.active_screen == MAIN);
+            assert_eq!(folders(&state), selected);
+
+            let mut state = browsing(MAIN, key, ALT);
+            press(&mut state, KeyCode::Delete, NONE);
+            assert!(state.active_screen == MAIN);
+            assert_eq!(folders(&state), cleared);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
