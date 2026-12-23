@@ -6,7 +6,7 @@ use ratatui::{
         Layout, Position, Rect,
     },
     style::Styled,
-    text::Line,
+    text::{Line, Span},
     widgets::{Block, HighlightSpacing, List, ListState, Padding},
 };
 use std::{path::Path, process::Command};
@@ -121,6 +121,41 @@ fn map_demos<'a>(state: &State, profile: &'a Profile, map: &str) -> Vec<(&'a str
     let external = (profile.external_demos.iter()).map(|path| (path.as_str(), true));
     (personal.chain(external))
         .filter(|(path, _)| (state.warp_demo_maps.get(*path)).is_some_and(|m| m.contains(map)))
+        .collect()
+}
+
+/// "2 levelstats  3 demos" by map, aligned in columns, with blanks for zeros. A column
+/// without any is left out.
+fn map_columns(state: &State, profile: &Profile) -> Vec<[String; 2]> {
+    let counts = |map: &String| {
+        [
+            match profile.supports_levelstat() {
+                true => map_sessions(profile, map).len(),
+                false => 0,
+            },
+            match profile.supports_demos() {
+                true => map_demos(state, profile, map).len(),
+                false => 0,
+            },
+        ]
+    };
+    let counts: Vec<[usize; 2]> = state.warp_maps.iter().map(counts).collect();
+    let column = |idx: usize, name: &str| -> Vec<String> {
+        let digits = (counts.iter().map(|c| c[idx].to_string().len())).max();
+        let digits = digits.unwrap_or(0);
+        let texts: Vec<String> = (counts.iter())
+            .map(|c| match c[idx] {
+                0 => String::new(),
+                1 => format!("{:>digits$} {name}", 1),
+                n => format!("{n:>digits$} {name}s"),
+            })
+            .collect();
+        let width = texts.iter().map(String::len).max().unwrap_or(0);
+        texts.iter().map(|t| format!("{t:width$}")).collect()
+    };
+    (column(0, "levelstat").into_iter())
+        .zip(column(1, "demo"))
+        .map(|(levelstats, demos)| [levelstats, demos])
         .collect()
 }
 
@@ -339,19 +374,53 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
         selected_map(state, profile).and_then(|map| state.warp_maps.iter().position(|m| *m == map));
     // Names line up after the longest lump name, e.g. MAP15 beside E1M5
     let lump_width = state.warp_maps.iter().map(String::len).max().unwrap_or(0);
-    let maps_list = List::new(state.warp_maps.iter().map(
-        |map| match state.warp_map_names.get(map) {
+    let labels: Vec<String> = (state.warp_maps.iter())
+        .map(|map| match state.warp_map_names.get(map) {
             Some(name) => format!("{map:lump_width$} - {name}"),
             None => map.clone(),
-        },
-    ))
-    .style(state.theme.profile_secondary)
-    .highlight_style(state.theme.profile_primary)
-    .highlight_symbol("> ")
-    // Keeps the list from shifting when no map is selected
-    .highlight_spacing(HighlightSpacing::Always);
+        })
+        .collect();
+    const HIGHLIGHT_SYMBOL: &str = "> ";
+    let maps_list = List::new(labels.iter().map(String::as_str))
+        .style(state.theme.profile_secondary)
+        .highlight_style(state.theme.profile_primary)
+        .highlight_symbol(HIGHLIGHT_SYMBOL)
+        // Keeps the list from shifting when no map is selected
+        .highlight_spacing(HighlightSpacing::Always);
     let mut list_state = ListState::default().with_selected(selected_idx);
     frame.render_stateful_widget(maps_list, maps_inner_area, &mut list_state);
+
+    // Drawn over the list, as its highlight style would replace the columns' color
+    let columns = map_columns(state, profile);
+    // From the most columns to the fewest, each as text by row
+    let column_sets: [Vec<String>; 2] = [
+        (columns.iter())
+            .map(
+                |[levelstats, demos]| match levelstats.is_empty() || demos.is_empty() {
+                    true => format!("{levelstats}{demos}"),
+                    false => format!("{levelstats}  {demos}"),
+                },
+            )
+            .collect(),
+        columns
+            .into_iter()
+            .map(|[levelstats, _]| levelstats)
+            .collect(),
+    ];
+    let fits = |(label, text): (&String, &String)| {
+        const GAP: usize = 2;
+        let text = text.trim_start();
+        text.is_empty()
+            || HIGHLIGHT_SYMBOL.len() + Span::raw(label).width() + GAP + text.len()
+                <= maps_inner_area.width as usize
+    };
+    let fitting = (column_sets.iter()).find(|texts| labels.iter().zip(*texts).all(fits));
+    let shown = fitting.into_iter().flatten().skip(list_state.offset());
+    for (text, row_area) in shown.zip(maps_inner_area.rows()) {
+        // Leading blanks would erase the end of a long name
+        let line = Line::from(text.trim_start().set_style(state.theme.placeholder));
+        frame.render_widget(line.right_aligned(), row_area);
+    }
 }
 
 fn render_map_levelstat(state: &State, frame: &mut Frame, area: Rect, profile: &Profile) {
@@ -601,6 +670,19 @@ mod tests {
         for text in ["0:07.29", "other", "┌ L:", "┌ D:"] {
             assert!(!screen.contains(text), "{text} shown in:\n{screen}");
         }
+        let row = |map: &str| {
+            let line = screen.lines().find(|l| l.contains(&format!(" {map} ")));
+            let list = line.unwrap().split('│').nth(1).unwrap();
+            list.trim_start_matches([' ', '>'])
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(row("MAP01"), "MAP01 1 levelstat");
+        assert_eq!(row("MAP03"), "MAP03 1 demo");
+        assert_eq!(row("MAP04"), "MAP04");
+        assert!(screen.contains("2 levelstats  2 demos"), "{screen}");
+
         state.profiles[0].warp.input = "4".into();
         let screen = rendered(&state, 120, 50);
         for text in ["Map not completed yet", "No demos of this map"] {
