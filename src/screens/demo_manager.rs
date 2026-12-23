@@ -24,9 +24,9 @@ use crate::{
     components::text_input::{TextInput, TextInputAction},
     demos::{delete_demo_files, rename_demo},
     helpers::{ellipsize_path, wrap_index_offset},
+    launch::{Run, run_active_profile},
     profile::Profile,
     screens::Screen,
-    screens::main_screen::{Run, run_active_profile},
 };
 
 const DATE_FORMAT: &str = "%d %b %Y, %H:%M";

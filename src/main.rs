@@ -17,6 +17,7 @@ mod complevel;
 mod components;
 mod demos;
 mod helpers;
+mod launch;
 mod levelstat;
 mod logging;
 mod mapstats;

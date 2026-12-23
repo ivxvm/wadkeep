@@ -11,6 +11,7 @@ use std::{
 use uuid::Uuid;
 
 use crate::{
+    State,
     complevel::{
         Complevel, complevel_arg, complevel_from_arg, has_fixed_complevel, read_wad_complevel,
     },
@@ -580,6 +581,32 @@ fn is_dehacked_patch(path: &str) -> bool {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| ["deh", "bex", "hhe"].contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Keeps the same profile selected.
+pub fn sort_profiles(state: &mut State) {
+    let active_profile_id = state.profiles.get(state.active_profile_idx).map(|p| p.id);
+    match state.profile_ordering {
+        ProfileSorting::Recency => {
+            state
+                .profiles
+                .sort_by_key(|p| std::cmp::Reverse(p.last_played));
+        }
+        ProfileSorting::Playtime => {
+            state
+                .profiles
+                .sort_by_key(|p| std::cmp::Reverse(p.total_playtime));
+        }
+        ProfileSorting::Manual => {}
+    }
+    if let Some(id) = active_profile_id {
+        state.active_profile_idx = state
+            .profiles
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.id == id)
+            .map_or(0, |(idx, _)| idx);
+    }
 }
 
 #[cfg(test)]

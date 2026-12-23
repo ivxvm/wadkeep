@@ -15,15 +15,16 @@ use crate::{
     State,
     components::hints::{render_hints, split_off_hints},
     helpers::wrap_index_offset,
+    launch::{Run, run_active_profile},
     mapstats::read_map_stats,
     maptexts::read_map_texts,
     profile::{Launch, Profile},
     screens::Screen,
     screens::main_layout::{PROFILE_OPTIONS_HEIGHT, SECTION_CHROME, SHRUNK_MIN_HEIGHT},
     screens::main_screen::{
-        NEEDS_SOURCEPORT_AND_IWAD, Run, TEXT_INPUT_HINTS, commandline_input, commandline_prefix,
+        NEEDS_SOURCEPORT_AND_IWAD, TEXT_INPUT_HINTS, commandline_input, commandline_prefix,
         copy_commandline, edit_extra_args, handle_extra_args_key, handle_profile_option_key,
-        render_commandline, render_profile_options, run_active_profile,
+        render_commandline, render_profile_options,
     },
     warp::skill_name,
 };

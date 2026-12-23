@@ -8,13 +8,13 @@ use std::{
 use crate::{
     State,
     components::sectioned_list::uses_annotation,
+    helpers::format_playtime,
+    launch::{IGNORED_PROTON_WARNING, Run, needs_sourceport_and_iwad, play_profile},
     profile::{Launch, Profile, WrapperMode},
     screens::{
         iwad_picker::collect_profile_iwads,
         main_screen::{
-            IGNORED_PROTON_WARNING, Run, STATS_DATE_FORMAT, complevel_label, create_new_profile,
-            format_playtime, launch_skill_label, needs_sourceport_and_iwad, play_profile,
-            tics_label,
+            STATS_DATE_FORMAT, complevel_label, create_new_profile, launch_skill_label, tics_label,
         },
         proton_picker::find_installed_proton_runners,
         sourceport_picker::collect_profile_sourceports,

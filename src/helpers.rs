@@ -3,7 +3,7 @@ use crossterm::{
     execute,
 };
 use ratatui::{DefaultTerminal, text::Span};
-use std::{cmp::Ordering, io::stdout};
+use std::{cmp::Ordering, io::stdout, time::Duration};
 
 /// Case-insensitive, with digit runs compared by value (`map2` < `map10`).
 /// Names equal under that order fall back to plain comparison to keep sorting deterministic.
@@ -90,6 +90,11 @@ pub fn ellipsize_path(path: &str, max_width: usize) -> String {
         suffix = candidate;
     }
     format!("{ELLIPSIS}/{suffix}")
+}
+
+pub fn format_playtime(duration: Duration) -> String {
+    let minutes = duration.as_secs() / 60;
+    format!("{}h {:02}m", minutes / 60, minutes % 60)
 }
 
 #[cfg(test)]
