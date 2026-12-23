@@ -35,7 +35,7 @@ pub fn complevel_name(complevel: Complevel) -> &'static str {
 pub fn complevel_arg(complevel: Complevel, iwad: &str) -> &'static str {
     match complevel {
         Complevel::Vanilla => match iwad_stem(iwad).as_str() {
-            "doom" | "doomu" | "doom1" | "freedoom1" | "chex" => "3",
+            "doom" | "doomu" | "doom1" | "bfgdoom" | "freedoom1" | "chex" => "3",
             "tnt" | "plutonia" => "4",
             _ => "2",
         },

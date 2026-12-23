@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Files with an upper-case extension, such as `MOD.WAD`, weren't used for the profile's title, map list and level progress
 - Copying the commandline crashed without a clipboard available, such as over SSH
 - The TUI crashed if the config couldn't be saved
+- `bfgdoom.wad` got the wrong complevel number for Vanilla, and profiles of it, `bfgdoom2.wad` and `doom2f.wad` were titled after the file instead of the game
 
 ## [1.2.0] - 2026-12-22
 

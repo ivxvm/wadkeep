@@ -598,7 +598,10 @@ fn iwad_game_name(iwad: &str) -> String {
     match stem.to_ascii_lowercase().as_str() {
         "doom" | "doomu" => "Doom",
         "doom1" => "Doom Shareware",
+        "bfgdoom" => "Doom BFG Edition",
         "doom2" => "Doom 2",
+        "doom2f" => "Doom 2 French",
+        "bfgdoom2" => "Doom 2 BFG Edition",
         "tnt" => "TNT: Evilution",
         "plutonia" => "Plutonia",
         "heretic" => "Heretic",
