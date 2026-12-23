@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod archive;
 mod cli;
 mod complevel;
 mod components;
@@ -29,6 +30,7 @@ mod sourceport;
 mod theme;
 mod titles;
 mod warp;
+use archive::ArchivedProfile;
 use components::{confirmation::Confirmation, file_explorer::*, text_input::TextInput};
 use helpers::*;
 use logging::*;
@@ -96,9 +98,9 @@ struct State {
     extra_args_input: Option<TextInput>,
     #[serde(skip)]
     title_input: Option<TextInput>,
-    /// Why the title typed last was refused
+    /// Why the profile couldn't be renamed or deleted, shown until the next key press
     #[serde(skip)]
-    title_error: Option<String>,
+    profile_error: Option<String>,
     /// Profiles whose titles don't contain it are hidden from the main screen
     #[serde(skip)]
     profile_filter: String,
@@ -141,6 +143,9 @@ struct State {
     #[serde(skip)]
     theme: Theme,
     profiles: Vec<Profile>,
+    /// Deleted ones, latest last
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    archived_profiles: Vec<ArchivedProfile>,
     profile_ordering: ProfileSorting,
     color_scheme: ThemeType,
     /// Screenshots are moved here, grouped by profile, unless empty

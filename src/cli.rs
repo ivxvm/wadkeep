@@ -7,6 +7,7 @@ use std::{
 
 use crate::{
     State,
+    archive::archive_profile,
     components::sectioned_list::uses_annotation,
     helpers::format_playtime,
     launch::{IGNORED_PROTON_WARNING, Run, needs_sourceport_and_iwad, play_profile},
@@ -564,7 +565,7 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
                 println!("{}", paint(DARK_GRAY, "Cancelled"));
                 return Ok(false);
             }
-            state.profiles.remove(idx);
+            archive_profile(state, idx)?;
             // When the selected profile goes, the next one takes its index, or the previous
             // if it was last
             if idx < state.active_profile_idx {

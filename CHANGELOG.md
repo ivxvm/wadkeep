@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `wadkeep info` prints "tics" instead of "longtics"
 - Profile folders, which hold saves and sourceport configs, are named after profile titles instead of ids and renamed along with them. Existing ones are renamed on the first start, after which earlier versions won't find them
 - A title is no longer refused or numbered because a screenshot or demo folder with that name exists. When renaming a profile, such a folder, unless empty, and the profile's old one are both left as they are
+- Deleted profiles are kept in the config as archived, and their folders are moved to `profiles/archive`. Screenshot and demo folders stay where they are. Restoring deleted profiles isn't available yet
 
 ## [1.2.0] - 2026-12-22
 

@@ -14,6 +14,7 @@ use std::{fs, path::Path, time::Duration};
 
 use crate::{
     State,
+    archive::archive_profile,
     components::confirmation::{Confirmation, render_confirmation},
     components::file_explorer::cd_to_path_or_home,
     components::hints::{border_hints, hint_spans, render_hints, split_off_hints},
@@ -102,7 +103,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     if main_page > 0 {
         main_layout = MainLayout::hidden_page(main_area, &hidden_pages[main_page - 1]);
     }
-    match (confirmation, &state.title_error) {
+    match (confirmation, &state.profile_error) {
         (Some(confirmation), _) => {
             render_confirmation(frame, hints_area, &state.theme, confirmation)
         }
@@ -643,16 +644,16 @@ pub fn handle_main_screen_event(
 ) {
     match event {
         Event::Key(k) if k.kind == KeyEventKind::Press => {
+            state.profile_error = None;
             if state.extra_args_input.is_some() {
                 handle_extra_args_key(k, state);
             } else if let Some(input) = state.title_input.as_mut() {
-                state.title_error = None;
                 match input.handle_key(k) {
                     TextInputAction::Submit => {
                         let title = input.value().to_string();
                         match rename_profile(state, state.active_profile_idx, &title) {
                             Ok(()) => state.title_input = None,
-                            Err(e) => state.title_error = Some(e),
+                            Err(e) => state.profile_error = Some(e),
                         }
                     }
                     TextInputAction::Cancel => state.title_input = None,
@@ -670,7 +671,9 @@ pub fn handle_main_screen_event(
             } else if let Some(confirmation) = state.pending_confirmation.take() {
                 match (confirmation, k.code) {
                     (Confirmation::Delete, KeyCode::Char('x')) => {
-                        state.profiles.remove(state.active_profile_idx);
+                        if let Err(e) = archive_profile(state, state.active_profile_idx) {
+                            state.profile_error = Some(e);
+                        }
                         select_visible_profile(state);
                     }
                     (Confirmation::EmptyRun, KeyCode::Enter) => {
@@ -987,10 +990,10 @@ mod tests {
     }
 
     #[test]
-    fn title_error_takes_the_place_of_hints() {
+    fn profile_error_takes_the_place_of_hints() {
         let mut state = state_with_profiles(&["Doom"]);
         state.title_input = Some(TextInput::new("Heretic"));
-        state.title_error = Some("Profile `Heretic` already exists".into());
+        state.profile_error = Some("Profile `Heretic` already exists".into());
         let screen = rendered(&state, 120, 40);
         assert!(
             screen.contains("Profile `Heretic` already exists"),

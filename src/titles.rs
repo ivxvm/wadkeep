@@ -6,6 +6,7 @@ use std::{
 
 use crate::{
     State,
+    archive::ARCHIVE_FOLDER,
     profile::{Profile, work_dir_name},
 };
 
@@ -159,7 +160,7 @@ fn set_automatic_title(state: &mut State, idx: usize, old_title: &str) {
 }
 
 /// "Doom", or "Doom (2)" and on until `is_free`.
-fn unique_title(base: &str, is_free: impl Fn(&str) -> bool) -> String {
+pub fn unique_title(base: &str, is_free: impl Fn(&str) -> bool) -> String {
     (1..)
         .map(|n| match n {
             1 => base.to_string(),
@@ -169,8 +170,8 @@ fn unique_title(base: &str, is_free: impl Fn(&str) -> bool) -> String {
         .expect("some number is free")
 }
 
-/// Makes `title` usable as a folder name, even with a number added.
-fn clean_title(title: &str) -> String {
+/// Makes `title` usable as a folder name, other than the reserved one, even with a number added.
+pub fn clean_title(title: &str) -> String {
     let mut title = title.replace('/', "_");
     title.truncate(title.floor_char_boundary(MAX_AUTOMATIC_TITLE_BYTES));
     match title.as_str() {
@@ -196,17 +197,18 @@ fn is_title_taken(profiles: &[Profile], except: Option<usize>, title: &str) -> b
         .any(|(i, p)| Some(i) != except && is_same_folder_name(p.display_title(), title))
 }
 
-fn is_same_folder_name(a: &str, b: &str) -> bool {
+pub fn is_same_folder_name(a: &str, b: &str) -> bool {
     work_dir_name(a).to_lowercase() == work_dir_name(b).to_lowercase()
 }
 
-/// Titles such as "a/b", ".." or "/home" would lead elsewhere.
+/// Titles such as "a/b", ".." or "/home" would lead elsewhere, and the archive's is reserved.
 fn is_folder_name(title: &str) -> bool {
     let mut components = Path::new(title).components();
     matches!(components.next(), Some(Component::Normal(_)))
         && components.next().is_none()
         && !title.contains('/')
         && title.len() <= MAX_TITLE_BYTES
+        && !is_same_folder_name(title, ARCHIVE_FOLDER)
 }
 
 /// Whether the work dir `title` would have holds something, which is left by some other profile,
@@ -273,7 +275,7 @@ fn move_title_folders(
 
 /// Renames the folder, if it exists, and updates paths of demos in it. Fails if `new` exists and
 /// isn't empty.
-fn move_folder(state: &mut State, old: &Path, new: &Path) -> io::Result<()> {
+pub fn move_folder(state: &mut State, old: &Path, new: &Path) -> io::Result<()> {
     if old == new || !old.exists() {
         return Ok(());
     }
@@ -281,7 +283,8 @@ fn move_folder(state: &mut State, old: &Path, new: &Path) -> io::Result<()> {
     fs::rename(old, new)?;
     info!("Renamed folder {old:?} to {new:?}");
     // Other profiles may list demos from it as well
-    for profile in &mut state.profiles {
+    let archived = state.archived_profiles.iter_mut().map(|a| &mut a.profile);
+    for profile in state.profiles.iter_mut().chain(archived) {
         let personal = profile.personal_demos.iter_mut().map(|d| &mut d.path);
         for path in personal.chain(&mut profile.external_demos) {
             if let Ok(rest) = Path::new(path.as_str()).strip_prefix(old) {
@@ -456,10 +459,10 @@ mod tests {
     #[test]
     fn unusable_titles_are_replaced() {
         let long = "é".repeat(200);
-        let mut profiles = ["a/b", "a_b", "..", &long].map(titled);
+        let mut profiles = ["a/b", "a_b", "..", "Archive", &long].map(titled);
         assert!(fix_titles(&mut profiles));
         let long = "é".repeat(120);
-        let expected = ["a_b (2)", "a_b", "_", &long];
+        let expected = ["a_b (2)", "a_b", "_", "Archive (2)", &long];
         assert_eq!(profiles.each_ref().map(Profile::display_title), expected);
         assert!(!fix_titles(&mut profiles));
     }
@@ -478,6 +481,7 @@ mod tests {
         assert_eq!(titles(&state), ["Vanilla Doom 2 (2)"]);
         assert!(save("Vanilla Doom 2 (2)").exists() && save("Vanilla Doom 2").exists());
         assert!(rename_profile(&mut state, 0, "Vanilla Doom 2").is_err());
+        assert!(rename_profile(&mut state, 0, "archive").is_err());
 
         rename_profile(&mut state, 0, "Why?").unwrap();
         rename_profile(&mut state, 0, "Why:").unwrap();
