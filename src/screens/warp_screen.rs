@@ -29,7 +29,7 @@ use crate::{
     },
     screens::levelstat_screen::levelstat_lines,
     screens::main_layout::{LEVELSTAT_MIN_HEIGHT, SECTION_CHROME, SHRUNK_MIN_HEIGHT},
-    screens::main_screen::{demo_line, total_title},
+    screens::main_screen::{demo_line, recording_hint, toggle_recording, total_title},
     screens::profile_options::{handle_profile_option_key, render_profile_options},
     warp::has_episodes,
 };
@@ -445,6 +445,7 @@ fn render_map_levelstat(state: &State, frame: &mut Frame, area: Rect, profile: &
         sessions.len(),
         lines,
         placeholder,
+        Line::default(),
     );
 }
 
@@ -466,6 +467,7 @@ fn render_map_demos(state: &State, frame: &mut Frame, area: Rect, profile: &Prof
         demos.len(),
         lines,
         placeholder,
+        recording_hint(&state.theme, profile.recording, area.width),
     );
 }
 
@@ -478,12 +480,14 @@ fn render_map_list(
     total: usize,
     lines: Vec<Line>,
     placeholder: &str,
+    bottom_hint: Line,
 ) {
     let block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(title.set_style(state.theme.block_header))
-        .title(total_title(&state.theme, total));
+        .title(total_title(&state.theme, total))
+        .title_bottom(bottom_hint);
     let inner_area = block.inner(area);
     frame.render_widget(block, area);
     match total {
@@ -561,6 +565,7 @@ pub fn handle_warp_screen_event(event: &Event, state: &mut State, terminal: &mut
         KeyCode::Backspace => {
             warp.input.pop();
         }
+        KeyCode::Char('r') => toggle_recording(profile),
         KeyCode::Char('e') => edit_extra_args(state),
         KeyCode::Char('c') => {
             if let Some(cmd) = warp_cmd(state, &state.profiles[state.active_profile_idx], true) {
@@ -664,7 +669,7 @@ mod tests {
         (state.warp_demo_maps).insert("/d/other.lmp".into(), ["MAP03".to_string()].into());
 
         let screen = rendered(&state, 120, 50);
-        for text in ["1:23.45", "2:34.56", "mine", "theirs"] {
+        for text in ["1:23.45", "2:34.56", "mine", "theirs", "R: Recording: Off"] {
             assert!(screen.contains(text), "{text} missing in:\n{screen}");
         }
         for text in ["0:07.29", "other", "┌ L:", "┌ D:"] {
@@ -682,6 +687,11 @@ mod tests {
         assert_eq!(row("MAP03"), "MAP03 1 demo");
         assert_eq!(row("MAP04"), "MAP04");
         assert!(screen.contains("2 levelstats  2 demos"), "{screen}");
+
+        toggle_recording(&mut state.profiles[0]);
+        let screen = rendered(&state, 120, 50);
+        assert!(screen.contains("R: Recording: On"), "{screen}");
+        assert!(screen.contains(r#""-record""#), "{screen}");
 
         state.profiles[0].warp.input = "4".into();
         let screen = rendered(&state, 120, 50);

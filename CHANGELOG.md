@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Warp screen shows the selected map's monster count on the current skill, items, secrets and par time
 - Warp screen shows the levelstat entries and demos of the selected map, and the map list shows how many of each a map has
+- Recording can be turned on and off (R) on the warp screen
 - Warp screen shows the commandline, including the selected map
 - Complevel (Ctrl+L), Skill (Ctrl+S) and Tics (Ctrl+T) warp options, separate from the profile's own
 

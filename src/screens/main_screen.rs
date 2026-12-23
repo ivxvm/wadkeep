@@ -576,34 +576,36 @@ pub fn demo_line<'a>(theme: &Theme, path: &'a str, is_external: bool) -> Line<'a
     Line::from(stem.unwrap_or(path).set_style(style))
 }
 
-fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&Profile>) {
-    // A hint with its value, on the bottom border like other hints
-    let recording_hint = |with_label: bool| {
-        let (value, style) = if profile.is_some_and(|p| p.recording) {
-            ("On ", state.theme.wrapper_on)
-        } else {
-            ("Off ", state.theme.wrapper_off)
-        };
-        let [key, label] = hint_spans(&state.theme, "R", "Recording:");
-        let value = Span::styled(value, style.bg(state.theme.hint_bg));
-        let spans = match with_label {
-            true => vec![" ".into(), key, label, value, " ".into()],
-            false => vec![" ".into(), key, value, " ".into()],
-        };
-        Line::from(spans).right_aligned()
+/// The recording hotkey with its value, for the bottom border of a section `width` wide.
+/// Without its label if that doesn't fit.
+pub fn recording_hint<'a>(theme: &Theme, is_recording: bool, width: u16) -> Line<'a> {
+    let (value, style) = match is_recording {
+        true => ("On ", theme.wrapper_on),
+        false => ("Off ", theme.wrapper_off),
     };
+    let [key, label] = hint_spans(theme, "R", "Recording:");
+    let value = Span::styled(value, style.bg(theme.hint_bg));
+    let full = Line::from(vec![
+        " ".into(),
+        key.clone(),
+        label,
+        value.clone(),
+        " ".into(),
+    ]);
+    let line = match full.width() + 2 /* corners */ <= width as usize {
+        true => full,
+        false => Line::from(vec![" ".into(), key, value, " ".into()]),
+    };
+    line.right_aligned()
+}
+
+fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&Profile>) {
     let demos_title = Line::from(vec![
         " D: "
             .set_style(state.theme.block_header)
             .fg(state.theme.hotkey_fg),
         "Demos ".set_style(state.theme.block_header),
     ]);
-    let full_recording_hint = recording_hint(true);
-    let recording_hint = match full_recording_hint.width() + 2 /* corners */ <= area.width as usize
-    {
-        true => full_recording_hint,
-        false => recording_hint(false),
-    };
     let block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
@@ -614,7 +616,11 @@ fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&P
                 p.personal_demos.len() + p.external_demos.len(),
             )
         }))
-        .title_bottom(recording_hint);
+        .title_bottom(recording_hint(
+            &state.theme,
+            profile.is_some_and(|p| p.recording),
+            area.width,
+        ));
     let inner_area = block.inner(area);
     frame.render_widget(block, area);
     let demos = profile.map_or(&[][..], |p| &p.personal_demos);
@@ -755,8 +761,8 @@ pub fn handle_main_screen_event(
                         open_demo_manager(state);
                     }
                     KeyCode::Char('r') => {
-                        if let Some(profile) = active_profile.filter(|p| p.supports_demos()) {
-                            profile.recording = !profile.recording;
+                        if let Some(profile) = active_profile {
+                            toggle_recording(profile);
                         }
                     }
                     KeyCode::Char(' ') if has_active_profile => {
@@ -800,6 +806,12 @@ pub fn handle_main_screen_event(
             }
         }
         _ => {}
+    }
+}
+
+pub fn toggle_recording(profile: &mut Profile) {
+    if profile.supports_demos() {
+        profile.recording = !profile.recording;
     }
 }
 
