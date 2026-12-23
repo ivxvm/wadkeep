@@ -3,27 +3,35 @@ use ratatui::{
     DefaultTerminal, Frame,
     layout::{
         Constraint::{Fill, Length},
-        Layout, Position,
+        Layout, Position, Rect,
     },
     style::Styled,
     text::Line,
     widgets::{Block, HighlightSpacing, List, ListState, Padding},
 };
-use std::path::Path;
+use std::{path::Path, process::Command};
 
 use crate::{
     State,
-    components::hints::{border_hints, render_hints, split_off_hints},
+    components::hints::{render_hints, split_off_hints},
     helpers::wrap_index_offset,
-    mapnames::read_map_names,
-    profile::{Profile, WarpTo},
+    mapstats::read_map_stats,
+    maptexts::read_map_texts,
+    profile::{Launch, Profile},
     screens::Screen,
-    screens::main_layout::SECTION_CHROME,
-    screens::main_screen::{Run, run_active_profile},
-    warp::{MAX_INPUT_LEN, SKILLS, skill_name},
+    screens::main_layout::{PROFILE_OPTIONS_HEIGHT, SECTION_CHROME, SHRUNK_MIN_HEIGHT},
+    screens::main_screen::{
+        NEEDS_SOURCEPORT_AND_IWAD, Run, TEXT_INPUT_HINTS, commandline_input, commandline_prefix,
+        copy_commandline, edit_extra_args, handle_extra_args_key, handle_profile_option_key,
+        render_commandline, render_profile_options, run_active_profile,
+    },
+    warp::skill_name,
 };
 
-/// Reads the maps and their names once, as the screen opens.
+const MAP_HEIGHT: u16 = 1 + SECTION_CHROME;
+const MAP_INFO_HEIGHT: u16 = 4 + SECTION_CHROME;
+
+/// Reads the maps and what is shown about them once, as the screen opens.
 pub fn open_warp_screen(state: &mut State) {
     let Some(profile) = state.profiles.get(state.active_profile_idx) else {
         return;
@@ -31,7 +39,15 @@ pub fn open_warp_screen(state: &mut State) {
     let (source, maps) = profile.warp_maps();
     state.warp_maps_source = source.map(String::from);
     state.warp_maps = maps;
-    state.warp_map_names = read_map_names(profile.iwad.as_deref(), &profile.files);
+    let texts = read_map_texts(profile.iwad.as_deref(), &profile.files);
+    state.warp_map_stats = read_map_stats(
+        profile.iwad.as_deref(),
+        &profile.files,
+        &texts.thing_patches,
+        &profile.extra_args_list(),
+    );
+    state.warp_map_names = texts.names;
+    state.warp_map_pars = texts.pars;
     state.active_screen = Screen::Warp;
 }
 
@@ -58,16 +74,112 @@ fn selected_map(state: &State, profile: &Profile) -> Option<String> {
     (profile.warp.map(&state.warp_maps)).filter(|map| state.warp_maps.contains(map))
 }
 
+/// The profile's commandline that warps to the selected map, `None` if it can't be run.
+fn warp_cmd(state: &State, profile: &Profile, include_extra: bool) -> Option<Command> {
+    let map = selected_map(state, profile)?;
+    let launch = Launch::Play {
+        record: profile.recording,
+        warp: Some(&map),
+    };
+    profile.build_cmd(&state.profiles_dir, include_extra, launch)
+}
+
+struct WarpLayout {
+    map_area: Rect,
+    maps_area: Rect,
+    /// Empty, like `profile_options_area`, without room for it
+    map_info_area: Rect,
+    commandline_area: Rect,
+    profile_options_area: Rect,
+    /// Base commandline is shown as "..." so that extra args fit
+    commandline_collapsed: bool,
+}
+
+/// Map field across the top, maps below it on the left; map info, commandline and profile options
+/// stacked on the right, the commandline taking the spare height. For lack of room the base
+/// commandline collapses first, then map info is hidden, then profile options shrink and hide.
+/// `commandline_height` is as in `MainLayout::build`.
+fn warp_layout(area: Rect, commandline_height: impl Fn(u16, bool) -> u16) -> WarpLayout {
+    let [map_area, below_map] = Layout::vertical([Length(MAP_HEIGHT), Fill(1)]).areas(area);
+    let [maps_area, details_area] = Layout::horizontal([Fill(1); 2]).areas(below_map);
+    let full_height = commandline_height(details_area.width, false);
+    let collapsed_height = commandline_height(details_area.width, true);
+    let room = details_area.height;
+    let map_info_height = match collapsed_height + PROFILE_OPTIONS_HEIGHT + MAP_INFO_HEIGHT <= room
+    {
+        true => MAP_INFO_HEIGHT,
+        false => 0,
+    };
+    let profile_options_height = match room.saturating_sub(map_info_height + collapsed_height) {
+        h if h >= SHRUNK_MIN_HEIGHT => h.min(PROFILE_OPTIONS_HEIGHT),
+        _ => 0,
+    };
+    let [map_info_area, commandline_area, profile_options_area] = Layout::vertical([
+        Length(map_info_height),
+        Fill(1),
+        Length(profile_options_height),
+    ])
+    .areas(details_area);
+    WarpLayout {
+        map_area,
+        maps_area,
+        map_info_area,
+        commandline_area,
+        profile_options_area,
+        commandline_collapsed: full_height > commandline_area.height,
+    }
+}
+
 pub fn render_warp_screen(state: &State, frame: &mut Frame) {
     let profile = &state.profiles[state.active_profile_idx];
-    let hints: &[&[(&str, &str)]] = &[
-        &[("Up/Down", "Navigate")],
-        &[("0-9", "Type Map"), ("Backspace", "Erase")],
-        &[("Enter", "Warp")],
-        &[("Esc, Q", "Back")],
-    ];
+    let is_editing = state.extra_args_input.is_some();
+    let hints: &[&[(&str, &str)]] = match is_editing {
+        true => TEXT_INPUT_HINTS,
+        false => &[
+            &[("Up/Down", "Navigate")],
+            &[("0-9", "Type Map"), ("Backspace", "Erase")],
+            &[("Enter", "Warp")],
+            &[("Esc, Q", "Back")],
+        ],
+    };
     let [main_area, hints_area] = split_off_hints(frame.area(), hints);
     render_hints(frame, hints_area, &state.theme, hints);
+
+    let base_commandline = warp_cmd(state, profile, false).map(|c| format!("{c:?}"));
+    let placeholder = match profile.sourceport.is_some() && profile.iwad.is_some() {
+        true => "Select a map first",
+        false => NEEDS_SOURCEPORT_AND_IWAD,
+    };
+    let prefix = |collapsed| {
+        commandline_prefix(
+            &state.theme,
+            base_commandline.as_deref(),
+            placeholder,
+            collapsed,
+        )
+    };
+    let commandline_input = commandline_input(state, Some(profile));
+    let WarpLayout {
+        map_area,
+        maps_area,
+        map_info_area,
+        commandline_area,
+        profile_options_area,
+        commandline_collapsed,
+    } = warp_layout(main_area, |width, collapsed| {
+        let inner_width = width.saturating_sub(SECTION_CHROME);
+        commandline_input.height(&prefix(collapsed), inner_width) + SECTION_CHROME
+    });
+    render_map_info(state, frame, map_info_area, profile);
+    render_commandline(
+        state,
+        frame,
+        commandline_area,
+        &prefix(commandline_collapsed),
+        &commandline_input,
+        is_editing,
+    );
+    render_profile_options(state, frame, profile_options_area, Some(profile), true);
 
     let input = &profile.warp.input;
     let placeholder_line = {
@@ -78,15 +190,6 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
         }
         Line::from(spans)
     };
-    // Fits whatever the map field may show, so the skill field doesn't resize while typing
-    let longest_label = (state.warp_maps.iter())
-        .map(|m| map_label(state, m).chars().count())
-        .max()
-        .unwrap_or(0);
-    let map_width = (placeholder_line.width())
-        .max(MAX_INPUT_LEN + 2 + longest_label)
-        .max(MAX_INPUT_LEN + "  MAP99 not found".len()) as u16
-        + SECTION_CHROME;
     let map_line = if input.is_empty() {
         placeholder_line
     } else {
@@ -103,27 +206,6 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
         ])
     };
 
-    let skill_hints = [("[", "Prev"), ("]", "Next")];
-    // Fits every skill's label, so the field doesn't resize as it changes, and the hints,
-    // with room to spare; it gives way first when the map field needs the room
-    let hints_width = border_hints(&state.theme, &skill_hints, None, u16::MAX).width() as u16 + 2;
-    let label_width = SKILLS
-        .map(|s| skill_label(profile, s).chars().count() as u16)
-        .max()
-        .unwrap_or(0)
-        + SECTION_CHROME;
-    let [fields_area, maps_area] = Layout::vertical([Length(5), Fill(1)]).areas(main_area);
-    let skill_width = ((label_width.max(hints_width) + 4) * 3 / 2)
-        .min(fields_area.width.saturating_sub(map_width));
-    // Too narrow to show even a border with something inside
-    let skill_width = if skill_width > SECTION_CHROME {
-        skill_width
-    } else {
-        0
-    };
-    let [map_area, skill_area] =
-        Layout::horizontal([Fill(1), Length(skill_width)]).areas(fields_area);
-
     let map_block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
@@ -131,27 +213,12 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
     let map_inner_area = map_block.inner(map_area);
     frame.render_widget(map_block, map_area);
     frame.render_widget(map_line, map_inner_area);
-    frame.set_cursor_position(Position::new(
-        map_inner_area.x + input.chars().count() as u16,
-        map_inner_area.y,
-    ));
-
-    let skill_block = Block::bordered()
-        .border_style(state.theme.block_border)
-        .padding(Padding::uniform(1))
-        .title(" Skill ".set_style(state.theme.block_header))
-        .title_bottom(border_hints(
-            &state.theme,
-            &skill_hints,
-            None,
-            skill_area.width,
+    if !is_editing {
+        frame.set_cursor_position(Position::new(
+            map_inner_area.x + input.chars().count() as u16,
+            map_inner_area.y,
         ));
-    let skill_inner_area = skill_block.inner(skill_area);
-    frame.render_widget(skill_block, skill_area);
-    frame.render_widget(
-        skill_label(profile, profile.warp.skill).set_style(state.theme.option_primary),
-        skill_inner_area,
-    );
+    }
 
     let source_name = (state.warp_maps_source.as_deref())
         .and_then(|s| Path::new(s).file_name())
@@ -192,11 +259,49 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
     frame.render_stateful_widget(maps_list, maps_inner_area, &mut list_state);
 }
 
+/// Totals of the selected map on the skill a warp would use, "-" for what isn't known.
+fn render_map_info(state: &State, frame: &mut Frame, area: Rect, profile: &Profile) {
+    let map = selected_map(state, profile);
+    let stats = map.as_ref().and_then(|m| state.warp_map_stats.get(m));
+    let par = map.as_ref().and_then(|m| state.warp_map_pars.get(m));
+    let skill = profile.warp_skill();
+    let line = |label: &'static str, value: Option<String>| {
+        let value = match value {
+            Some(value) => value.set_style(state.theme.option_primary),
+            None => "-".set_style(state.theme.placeholder),
+        };
+        Line::from(vec![label.into(), value])
+    };
+    let lines = vec![
+        line("Monsters: ", stats.map(|s| s.monsters(skill).to_string())),
+        line("Items:    ", stats.map(|s| s.items(skill).to_string())),
+        line("Secrets:  ", stats.map(|s| s.secrets.to_string())),
+        line(
+            "Par time: ",
+            par.map(|s| format!("{}:{:02}", s / 60, s % 60)),
+        ),
+    ];
+    let block = Block::bordered()
+        .border_style(state.theme.block_border)
+        .padding(Padding::uniform(1))
+        .title(" Map info ".set_style(state.theme.block_header));
+    let inner_area = block.inner(area);
+    frame.render_widget(block, area);
+    frame.render_widget(List::new(lines), inner_area);
+}
+
 pub fn handle_warp_screen_event(event: &Event, state: &mut State, terminal: &mut DefaultTerminal) {
     let Event::Key(k) = event else {
         return;
     };
     if k.kind != KeyEventKind::Press {
+        return;
+    }
+    if state.extra_args_input.is_some() {
+        handle_extra_args_key(k, state);
+        return;
+    }
+    if handle_profile_option_key(k, state) {
         return;
     }
     let Some(profile) = state.profiles.get_mut(state.active_profile_idx) else {
@@ -223,26 +328,114 @@ pub fn handle_warp_screen_event(event: &Event, state: &mut State, terminal: &mut
         KeyCode::Backspace => {
             warp.input.pop();
         }
-        KeyCode::Char('[') => {
-            warp.skill = match warp.skill.saturating_sub(1) {
-                s if SKILLS.contains(&s) => s,
-                _ => *SKILLS.end(),
-            };
-        }
-        KeyCode::Char(']') => {
-            warp.skill = match warp.skill + 1 {
-                s if SKILLS.contains(&s) => s,
-                _ => *SKILLS.start(),
-            };
+        KeyCode::Char('e') => edit_extra_args(state),
+        KeyCode::Char('c') => {
+            if let Some(cmd) = warp_cmd(state, &state.profiles[state.active_profile_idx], true) {
+                copy_commandline(state, &cmd);
+            }
         }
         KeyCode::Enter => {
             if let Some(map) = selected_map(state, &state.profiles[state.active_profile_idx]) {
-                let skill = state.profiles[state.active_profile_idx].warp.skill;
-                let warp = WarpTo { map: &map, skill };
-                run_active_profile(state, terminal, Run::Warp(warp));
+                run_active_profile(state, terminal, Run::Warp(&map));
                 state.active_screen = Screen::Main;
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sourceport::Sourceport;
+    use crossterm::event::{KeyEvent, KeyModifiers};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    fn warp_state() -> State {
+        State {
+            profiles: vec![Profile {
+                sourceport: Some(Sourceport::Executable("/usr/bin/dsda-doom".into())),
+                iwad: Some("/g/doom2.wad".into()),
+                ..Default::default()
+            }],
+            warp_maps: (1..=32).map(|n| format!("MAP{n:02}")).collect(),
+            active_screen: Screen::Warp,
+            ..Default::default()
+        }
+    }
+
+    fn rendered(state: &State, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| render_warp_screen(state, f)).unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn shows_commandline_of_the_selected_map_and_profile_options() {
+        let mut state = warp_state();
+        state.profiles[0].warp.input = "7".into();
+        state.profiles[0].set_extra_args("-nomusic");
+        let screen = rendered(&state, 160, 40);
+        for text in [
+            r#""-warp" "7" "-skill" "4""#,
+            "-nomusic",
+            "E: Extra",
+            "C: Copy",
+            "Ctrl+L: Complevel:",
+            "Skill:     Auto (4: Ultra-Violence)",
+            "Ctrl+H: Mangohud:",
+        ] {
+            assert!(screen.contains(text), "{text} missing in:\n{screen}");
+        }
+        state.profiles[0].warp.input = "99".into();
+        let screen = rendered(&state, 160, 40);
+        assert!(screen.contains("Select a map first"), "{screen}");
+        state.profiles[0].iwad = None;
+        let screen = rendered(&state, 160, 40);
+        assert!(screen.contains(NEEDS_SOURCEPORT_AND_IWAD), "{screen}");
+    }
+
+    #[test]
+    fn shows_map_info() {
+        let mut state = warp_state();
+        state.warp_map_pars.insert("MAP01".into(), 95);
+        let screen = rendered(&state, 120, 40);
+        for text in ["Map info", "Monsters: -", "Par time: 1:35"] {
+            assert!(screen.contains(text), "{text} missing in:\n{screen}");
+        }
+    }
+
+    #[test]
+    fn profile_options_fit_a_small_terminal() {
+        let screen = rendered(&warp_state(), 80, 24);
+        for text in ["> MAP01", "Ctrl+L", "Ctrl+H", "E: Extra"] {
+            assert!(screen.contains(text), "{text} missing in:\n{screen}");
+        }
+    }
+
+    #[test]
+    fn renders_at_any_size() {
+        let mut state = warp_state();
+        for input in [None, Some("-nomusic")] {
+            state.extra_args_input = input.map(crate::components::text_input::TextInput::new);
+            for width in [1, 30, 120] {
+                for height in 1..=50 {
+                    rendered(&state, width, height);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn profile_option_keys_work_and_proton_picker_returns_here() {
+        let mut state = warp_state();
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        assert!(handle_profile_option_key(&ctrl('s'), &mut state));
+        assert_eq!(state.profiles[0].skill, Some(1));
+        assert!(handle_profile_option_key(&ctrl('u'), &mut state));
+        assert!(matches!(state.active_screen, Screen::ProtonPicker));
+        let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        crate::screens::proton_picker::handle_proton_picker_event(&esc, &mut state);
+        assert!(matches!(state.active_screen, Screen::Warp));
     }
 }

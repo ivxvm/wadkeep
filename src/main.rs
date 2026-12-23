@@ -19,7 +19,8 @@ mod demos;
 mod helpers;
 mod levelstat;
 mod logging;
-mod mapnames;
+mod mapstats;
+mod maptexts;
 mod profile;
 mod screens;
 mod screenshots;
@@ -64,6 +65,8 @@ struct State {
     #[serde(skip)]
     active_screen: Screen,
     #[serde(skip)]
+    proton_picker_back_screen: Screen,
+    #[serde(skip)]
     active_file_manager_screen: FileManagerScreen,
     #[serde(skip)]
     active_demo_manager_screen: DemoManagerScreen,
@@ -80,6 +83,11 @@ struct State {
     /// Map lump name to level name, read as the warp screen opens
     #[serde(skip)]
     warp_map_names: std::collections::HashMap<String, String>,
+    /// In seconds, by map lump name
+    #[serde(skip)]
+    warp_map_pars: std::collections::HashMap<String, u32>,
+    #[serde(skip)]
+    warp_map_stats: std::collections::HashMap<String, mapstats::MapStats>,
     #[serde(skip)]
     should_exit: bool,
     #[serde(skip)]

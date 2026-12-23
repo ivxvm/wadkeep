@@ -1,6 +1,6 @@
 use arboard::Clipboard;
 use chrono::prelude::*;
-use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use log::{error, info, warn};
 use ratatui::{
     DefaultTerminal, Frame,
@@ -8,7 +8,7 @@ use ratatui::{
         Constraint::{Fill, Length},
         Layout, Margin, Rect,
     },
-    style::{Styled, Stylize},
+    style::{Style, Styled, Stylize},
     text::{Line, Span},
     widgets::{Block, List, ListState, Padding},
 };
@@ -16,6 +16,7 @@ use std::{
     fs,
     ops::Add,
     path::Path,
+    process::Command,
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -31,8 +32,7 @@ use crate::{
     helpers::{cycle, ellipsize_path, init_terminal, restore_terminal, wrap_index_offset},
     levelstat::{LevelstatSession, clear_levelstat, fitting_sessions, read_levelstat},
     profile::{
-        Launch, Profile, ProfileSorting, WarpTo, WrapperMode, extra_complevel, extra_skill,
-        extra_tics,
+        Launch, Profile, ProfileSorting, WrapperMode, extra_complevel, extra_skill, extra_tics,
     },
     screens::Screen,
     screens::about_screen::open_about_screen,
@@ -40,7 +40,7 @@ use crate::{
     screens::iwad_picker::open_iwad_picker,
     screens::levelstat_screen::{levelstat_lines, open_levelstat_screen},
     screens::main_layout::{MainLayout, SECTION_CHROME, paginate_sections},
-    screens::proton_picker::find_installed_proton_runners,
+    screens::proton_picker::open_proton_picker,
     screens::sourceport_picker::open_sourceport_picker,
     screens::warp_screen::{open_warp_screen, skill_label},
     screenshots::*,
@@ -50,6 +50,8 @@ use crate::{
     warp::SKILLS,
 };
 
+/// In place of a commandline that can't be built
+pub const NEEDS_SOURCEPORT_AND_IWAD: &str = "Select sourceport and IWAD first";
 pub const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
 
 pub fn render_main_screen(state: &State, frame: &mut Frame) {
@@ -71,20 +73,14 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         })
         .map(|c| format!("{:?}", c));
     let commandline_prefix = |collapsed: bool| {
-        [match &base_commandline {
-            Some(_) if collapsed => ("...", state.theme.commandline_preview),
-            Some(base) => (base.as_str(), state.theme.commandline_preview),
-            None => ("Select sourceport and IWAD first", state.theme.placeholder),
-        }]
-    };
-    // Outside editing, an unfocused input shows the saved extra args
-    let commandline_input = state.extra_args_input.clone().unwrap_or_else(|| {
-        TextInput::new(
-            active_profile
-                .and_then(|p| p.extra_args.as_deref())
-                .unwrap_or_default(),
+        commandline_prefix(
+            &state.theme,
+            base_commandline.as_deref(),
+            NEEDS_SOURCEPORT_AND_IWAD,
+            collapsed,
         )
-    });
+    };
+    let commandline_input = commandline_input(state, active_profile);
 
     let has_levelstat = active_profile.is_some_and(Profile::supports_levelstat);
     let has_demos = active_profile.is_some_and(Profile::supports_demos);
@@ -304,90 +300,12 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         );
     }
 
-    let complevel_style = match active_profile {
-        Some(p) if !p.supports_complevel() => state.theme.placeholder,
-        Some(p) if p.usable_complevel().is_some() => state.theme.wrapper_on,
-        _ => state.theme.file_secondary,
-    };
-    let complevel = active_profile
-        .map_or("Auto".into(), complevel_label)
-        .set_style(complevel_style);
-    let skill_style = match active_profile.and_then(|p| p.skill) {
-        Some(_) => state.theme.wrapper_on,
-        None => state.theme.file_secondary,
-    };
-    let skill = active_profile
-        .map_or("Auto".into(), launch_skill_label)
-        .set_style(skill_style);
-    let tics_style = match active_profile {
-        Some(p) if p.longtics_choices().len() == 1 => state.theme.placeholder,
-        Some(p) if p.usable_longtics().is_some() => state.theme.wrapper_on,
-        _ => state.theme.file_secondary,
-    };
-    let tics = active_profile
-        .map_or("Auto".into(), tics_label)
-        .set_style(tics_style);
-    let profile_options_block = Block::bordered()
-        .border_style(state.theme.block_border)
-        .padding(Padding::uniform(1))
-        .title(Line::from(vec![
-            " Profile options ".set_style(state.theme.block_header),
-        ]));
-    frame.render_widget(&profile_options_block, main_layout.profile_options_area);
-    frame.render_widget(
-        List::new(vec![
-            Line::from(vec![
-                "Ctrl+L: ".fg(state.theme.hotkey_fg),
-                "Complevel: ".into(),
-                complevel,
-            ]),
-            Line::from(vec![
-                "Ctrl+S: ".fg(state.theme.hotkey_fg),
-                "Skill:     ".into(),
-                skill,
-            ]),
-            Line::from(vec![
-                "Ctrl+T: ".fg(state.theme.hotkey_fg),
-                "Tics:      ".into(),
-                tics,
-            ]),
-            Line::from(vec![
-                "Ctrl+U: ".fg(state.theme.hotkey_fg),
-                "Umu-Run:   ".into(),
-                active_profile
-                    .and_then(|p| p.umu_protonpath.as_ref())
-                    .and_then(|p| {
-                        Path::new(p)
-                            .file_name()
-                            .and_then(|s| s.to_str())
-                            .map(|s| s.to_string())
-                    })
-                    .map_or("No".set_style(state.theme.wrapper_off), |p| {
-                        p.set_style(state.theme.proton_version)
-                    }),
-            ]),
-            Line::from(vec![
-                "Ctrl+P: ".fg(state.theme.hotkey_fg),
-                "Prime-Run: ".into(),
-                active_profile
-                    .and_then(|p| {
-                        p.primerun_mode
-                            .map(|m| m.to_string().set_style(state.theme.wrapper_on))
-                    })
-                    .unwrap_or("No".set_style(state.theme.wrapper_off)),
-            ]),
-            Line::from(vec![
-                "Ctrl+H: ".fg(state.theme.hotkey_fg),
-                "Mangohud:  ".into(),
-                active_profile
-                    .and_then(|p| {
-                        p.mangohud_mode
-                            .map(|m| m.to_string().set_style(state.theme.wrapper_on))
-                    })
-                    .unwrap_or("No".set_style(state.theme.wrapper_off)),
-            ]),
-        ]),
-        profile_options_block.inner(main_layout.profile_options_area),
+    render_profile_options(
+        state,
+        frame,
+        main_layout.profile_options_area,
+        active_profile,
+        false,
     );
     let levelstat_height =
         (main_layout.levelstat_area).map_or(0, |a| a.height.saturating_sub(SECTION_CHROME));
@@ -448,47 +366,123 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     if let (Some(levelstat_area), Some(profile)) = (main_layout.levelstat_area, active_profile) {
         render_levelstat(state, frame, levelstat_area, profile, shown_sessions);
     }
-    let commandline_hints: &[(&str, &str)] = if is_editing {
-        &[]
-    } else {
-        &[("E", "Extra"), ("C", "Copy")]
+    render_commandline(
+        state,
+        frame,
+        main_layout.commandline_area,
+        &commandline_prefix(main_layout.commandline_collapsed),
+        &commandline_input,
+        is_editing,
+    );
+
+    render_global_options(state, frame, main_layout.global_options_area);
+}
+
+/// Its hotkeys are handled by `handle_profile_option_key`. `is_warp` is as in `launch_skill`.
+pub fn render_profile_options(
+    state: &State,
+    frame: &mut Frame,
+    area: Rect,
+    profile: Option<&Profile>,
+    is_warp: bool,
+) {
+    let complevel_style = match profile {
+        Some(p) if !p.supports_complevel() => state.theme.placeholder,
+        Some(p) if p.usable_complevel().is_some() => state.theme.wrapper_on,
+        _ => state.theme.file_secondary,
     };
-    let copied_status = state.just_copied_commandline.then(|| {
-        let span = " Copied! "
-            .set_style(state.theme.option_primary)
-            .bg(state.theme.hint_bg);
-        ("C", span)
-    });
-    let commandline_block = Block::bordered()
+    let complevel = profile
+        .map_or("Auto".into(), complevel_label)
+        .set_style(complevel_style);
+    let skill_style = match profile.and_then(|p| p.skill) {
+        Some(_) => state.theme.wrapper_on,
+        None => state.theme.file_secondary,
+    };
+    let skill = profile
+        .map_or("Auto".into(), |p| launch_skill_label(p, is_warp))
+        .set_style(skill_style);
+    let tics_style = match profile {
+        Some(p) if p.longtics_choices().len() == 1 => state.theme.placeholder,
+        Some(p) if p.usable_longtics().is_some() => state.theme.wrapper_on,
+        _ => state.theme.file_secondary,
+    };
+    let tics = profile
+        .map_or("Auto".into(), tics_label)
+        .set_style(tics_style);
+    let profile_options_block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
-            " Commandline ".set_style(state.theme.block_header),
-        ]))
-        .title_bottom(border_hints(
-            &state.theme,
-            commandline_hints,
-            copied_status,
-            main_layout.commandline_area.width,
-        ));
-    let commandline_inner_area = commandline_block.inner(main_layout.commandline_area);
-    frame.render_widget(commandline_block, main_layout.commandline_area);
-    commandline_input.render(
-        frame,
-        commandline_inner_area,
-        &commandline_prefix(main_layout.commandline_collapsed),
-        state.theme.option_primary,
-        state.extra_args_input.is_some(),
+            " Profile options ".set_style(state.theme.block_header),
+        ]));
+    frame.render_widget(&profile_options_block, area);
+    frame.render_widget(
+        List::new(vec![
+            Line::from(vec![
+                "Ctrl+L: ".fg(state.theme.hotkey_fg),
+                "Complevel: ".into(),
+                complevel,
+            ]),
+            Line::from(vec![
+                "Ctrl+S: ".fg(state.theme.hotkey_fg),
+                "Skill:     ".into(),
+                skill,
+            ]),
+            Line::from(vec![
+                "Ctrl+T: ".fg(state.theme.hotkey_fg),
+                "Tics:      ".into(),
+                tics,
+            ]),
+            Line::from(vec![
+                "Ctrl+U: ".fg(state.theme.hotkey_fg),
+                "Umu-Run:   ".into(),
+                profile
+                    .and_then(|p| p.umu_protonpath.as_ref())
+                    .and_then(|p| {
+                        Path::new(p)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.to_string())
+                    })
+                    .map_or("No".set_style(state.theme.wrapper_off), |p| {
+                        p.set_style(state.theme.proton_version)
+                    }),
+            ]),
+            Line::from(vec![
+                "Ctrl+P: ".fg(state.theme.hotkey_fg),
+                "Prime-Run: ".into(),
+                profile
+                    .and_then(|p| {
+                        p.primerun_mode
+                            .map(|m| m.to_string().set_style(state.theme.wrapper_on))
+                    })
+                    .unwrap_or("No".set_style(state.theme.wrapper_off)),
+            ]),
+            Line::from(vec![
+                "Ctrl+H: ".fg(state.theme.hotkey_fg),
+                "Mangohud:  ".into(),
+                profile
+                    .and_then(|p| {
+                        p.mangohud_mode
+                            .map(|m| m.to_string().set_style(state.theme.wrapper_on))
+                    })
+                    .unwrap_or("No".set_style(state.theme.wrapper_off)),
+            ]),
+        ]),
+        profile_options_block.inner(area),
     );
+}
 
+/// Its hotkeys are handled by `handle_global_option_key`.
+fn render_global_options(state: &State, frame: &mut Frame, area: Rect) {
     let global_options_block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(Line::from(vec![
             " Global options ".set_style(state.theme.block_header),
         ]));
-    frame.render_widget(&global_options_block, main_layout.global_options_area);
-    let global_options_inner_area = global_options_block.inner(main_layout.global_options_area);
+    frame.render_widget(&global_options_block, area);
+    let global_options_inner_area = global_options_block.inner(area);
     let full_labels = [
         "Color scheme:      ",
         "Profile ordering:  ",
@@ -551,6 +545,74 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     frame.render_widget(List::new(lines), global_options_inner_area);
 }
 
+/// The commandline to show before the extra args, "..." if `collapsed`.
+pub fn commandline_prefix<'a>(
+    theme: &Theme,
+    base: Option<&'a str>,
+    placeholder: &'a str,
+    collapsed: bool,
+) -> [(&'a str, Style); 1] {
+    [match base {
+        Some(_) if collapsed => ("...", theme.commandline_preview),
+        Some(base) => (base, theme.commandline_preview),
+        None => (placeholder, theme.placeholder),
+    }]
+}
+
+/// The extra args being edited, else the saved ones.
+pub fn commandline_input(state: &State, profile: Option<&Profile>) -> TextInput {
+    state.extra_args_input.clone().unwrap_or_else(|| {
+        TextInput::new(
+            profile
+                .and_then(|p| p.extra_args.as_deref())
+                .unwrap_or_default(),
+        )
+    })
+}
+
+/// `is_editing` is whether any text input has focus, not only the extra args.
+pub fn render_commandline(
+    state: &State,
+    frame: &mut Frame,
+    area: Rect,
+    prefix: &[(&str, Style)],
+    input: &TextInput,
+    is_editing: bool,
+) {
+    let commandline_hints: &[(&str, &str)] = if is_editing {
+        &[]
+    } else {
+        &[("E", "Extra"), ("C", "Copy")]
+    };
+    let copied_status = state.just_copied_commandline.then(|| {
+        let span = " Copied! "
+            .set_style(state.theme.option_primary)
+            .bg(state.theme.hint_bg);
+        ("C", span)
+    });
+    let commandline_block = Block::bordered()
+        .border_style(state.theme.block_border)
+        .padding(Padding::uniform(1))
+        .title(Line::from(vec![
+            " Commandline ".set_style(state.theme.block_header),
+        ]))
+        .title_bottom(border_hints(
+            &state.theme,
+            commandline_hints,
+            copied_status,
+            area.width,
+        ));
+    let commandline_inner_area = commandline_block.inner(area);
+    frame.render_widget(commandline_block, area);
+    input.render(
+        frame,
+        commandline_inner_area,
+        prefix,
+        state.theme.option_primary,
+        state.extra_args_input.is_some(),
+    );
+}
+
 /// What a launch passes: "Boom", "Auto (Boom)" if chosen automatically, just "Auto" if
 /// nothing is passed, or the extra args' own argument.
 pub fn complevel_label(profile: &Profile) -> String {
@@ -571,11 +633,12 @@ pub fn complevel_label(profile: &Profile) -> String {
 }
 
 /// Like `complevel_label`: "4: Ultra-Violence", "Auto (4: Ultra-Violence)" or "Auto".
-pub fn launch_skill_label(profile: &Profile) -> String {
+pub fn launch_skill_label(profile: &Profile, is_warp: bool) -> String {
     if let Some(arg) = extra_skill(&profile.extra_args_list()) {
         return format!("{arg} (extra args)");
     }
-    let passed = (profile.launch_skill(profile.recording)).map(|s| skill_label(profile, s));
+    let passed =
+        (profile.launch_skill(profile.recording, is_warp)).map(|s| skill_label(profile, s));
     match (passed, profile.skill) {
         (Some(label), Some(_)) => label,
         (Some(label), None) => format!("Auto ({label})"),
@@ -602,15 +665,21 @@ pub fn tics_label(profile: &Profile) -> String {
     label.to_string()
 }
 
+/// Bottom hints while a value that Enter saves is being edited
+pub const TEXT_INPUT_HINTS: &[&[(&str, &str)]] = &[
+    &[("Left/Right, Home/End", "Move Cursor")],
+    &[("Ctrl+W", "Delete Word")],
+    &[("Enter", "Save")],
+    &[("Esc", "Cancel")],
+];
+
 /// Bottom hints, none during a confirmation, which takes their place.
 fn main_hints(state: &State, page_count: usize) -> Vec<Vec<(&'static str, &'static str)>> {
     if state.extra_args_input.is_some() || state.title_input.is_some() {
-        return vec![
-            vec![("Left/Right, Home/End", "Move Cursor")],
-            vec![("Ctrl+W", "Delete Word")],
-            vec![("Enter", "Save")],
-            vec![("Esc", "Cancel")],
-        ];
+        return TEXT_INPUT_HINTS
+            .iter()
+            .map(|group| group.to_vec())
+            .collect();
     }
     if state.profile_filter_input.is_some() {
         return vec![
@@ -804,17 +873,8 @@ pub fn handle_main_screen_event(
 ) {
     match event {
         Event::Key(k) if k.kind == KeyEventKind::Press => {
-            if let Some(input) = state.extra_args_input.as_mut() {
-                match input.handle_key(k) {
-                    TextInputAction::Submit => {
-                        if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
-                            profile.set_extra_args(input.value());
-                        }
-                        state.extra_args_input = None;
-                    }
-                    TextInputAction::Cancel => state.extra_args_input = None,
-                    TextInputAction::None => {}
-                }
+            if state.extra_args_input.is_some() {
+                handle_extra_args_key(k, state);
             } else if let Some(input) = state.title_input.as_mut() {
                 state.title_error = None;
                 match input.handle_key(k) {
@@ -849,10 +909,11 @@ pub fn handle_main_screen_event(
                     _ => {}
                 }
             } else {
-                let mut active_profile = (state.profiles.get_mut(state.active_profile_idx))
+                let active_profile = (state.profiles.get_mut(state.active_profile_idx))
                     .filter(|p| matches_filter(p, &state.profile_filter));
                 let has_active_profile = active_profile.is_some();
                 let is_ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+                let is_alt = k.modifiers.contains(KeyModifiers::ALT);
                 match k.code {
                     KeyCode::Esc | KeyCode::Char('q') => state.should_exit = true,
                     KeyCode::Char('/') => open_about_screen(state),
@@ -877,53 +938,13 @@ pub fn handle_main_screen_event(
                             handle_profile_nav(&mut state, 1);
                         }
                     }
-                    KeyCode::Char('l') if is_ctrl => {
-                        if let Some(profile) = active_profile.filter(|p| p.supports_complevel()) {
-                            profile.complevel =
- cycle(&profile.complevel_choices(), profile.complevel);
-                        }
+                    KeyCode::Char('l' | 's' | 't' | 'u' | 'p' | 'h')
+                        if is_ctrl && has_active_profile =>
+                    {
+                        handle_profile_option_key(k, state);
                     }
-                    KeyCode::Char('s') if is_ctrl => {
-                        if let Some(profile) = active_profile {
-                            let skills: Vec<_> =
-                                std::iter::once(None).chain(SKILLS.map(Some)).collect();
-                            profile.skill = cycle(&skills, profile.skill);
-                        }
-                    }
-                    KeyCode::Char('t') if is_ctrl => {
-                        if let Some(profile) = active_profile
-                            && let choices = profile.longtics_choices()
-                            && choices.len() > 1
-                        {
-                            profile.longtics = cycle(&choices, profile.usable_longtics());
-                        }
-                    }
-                    KeyCode::Char('u') if is_ctrl && has_active_profile => {
-                        state.proton_runners = find_installed_proton_runners();
-                        if let Some(profile) = &active_profile {
-                            state.active_proton_idx = state
-                                .proton_runners
-                                .iter()
-                                .enumerate()
-                                .find(|(_, r)| {
-                                    profile
-                                        .umu_protonpath
-                                        .as_ref()
-                                        .map_or(false, |p| r.path == Path::new(p))
-                                })
-                                .map_or(0, |(i, _)| i);
-                        }
-                        state.active_screen = Screen::ProtonPicker;
-                    }
-                    KeyCode::Char('p') if is_ctrl && has_active_profile => {
-                        if let Some(profile) = &mut active_profile {
-                            profile.primerun_mode = cycle(&WrapperMode::ALL, profile.primerun_mode);
-                        }
-                    }
-                    KeyCode::Char('h') /* Ctrl+M is Enter in many terminals */ if is_ctrl && has_active_profile => {
-                        if let Some(profile) = &mut active_profile {
-                            profile.mangohud_mode = cycle(&WrapperMode::ALL, profile.mangohud_mode);
-                        }
+                    KeyCode::Char('c' | 'o' | 's' | 'd') if is_alt => {
+                        handle_global_option_key(k, state);
                     }
                     KeyCode::Enter => {
                         let launch = Launch::Play {
@@ -943,7 +964,7 @@ pub fn handle_main_screen_event(
                             }
                         }
                     }
-                    KeyCode::Char('a') if !k.modifiers.contains(KeyModifiers::ALT) => {
+                    KeyCode::Char('a') if !is_alt => {
                         state.profiles.push(create_new_profile(state));
                         state.active_profile_idx = state.profiles.len() - 1;
                         refresh_profile(state, state.active_profile_idx);
@@ -954,21 +975,12 @@ pub fn handle_main_screen_event(
                     }
                     KeyCode::Char('w') if has_active_profile => open_warp_screen(state),
                     KeyCode::Char('s')
-                        if !k.modifiers.contains(KeyModifiers::ALT)
-                            && active_profile.as_deref().is_some_and(Profile::has_setup) =>
+                        if active_profile.as_deref().is_some_and(Profile::has_setup) =>
                     {
                         run_active_profile_setup(state, terminal);
                     }
                     KeyCode::Char('x') if has_active_profile => {
                         state.pending_confirmation = Some(Confirmation::Delete);
-                    }
-                    KeyCode::Char('d') if k.modifiers.contains(KeyModifiers::ALT) => {
-                        cd_to_path_or_home(
-                            &mut state.file_explorer,
-                            &mut state.file_explorer_path,
-                            Some(state.demo_folder.clone()),
-                        );
-                        state.active_screen = Screen::DemoFolderBrowser;
                     }
                     KeyCode::Char('d')
                         if active_profile
@@ -997,39 +1009,19 @@ pub fn handle_main_screen_event(
                         state.active_screen = Screen::FileManager;
                     }
                     KeyCode::Char('e') if has_active_profile => {
-                        if let Some(profile) = &active_profile {
-                            let extra_args = profile.extra_args.clone().unwrap_or_default();
-                            state.extra_args_input = Some(TextInput::new(extra_args));
-                            state.main_page = 0; // Commandline is on the main page
-                        }
+                        edit_extra_args(state);
+                        state.main_page = 0; // Commandline is on the main page
                     }
                     KeyCode::Char('c') => {
-                        if k.modifiers.contains(KeyModifiers::ALT) {
-                            state.color_scheme = cycle(&ThemeType::ALL, state.color_scheme);
-                        } else {
-                            if let Some(cmd) = active_profile.as_deref().and_then(|p| {
-                                let launch = Launch::Play {
-                                    record: p.recording,
-                                    warp: None,
-                                };
-                                p.build_cmd(&state.profiles_dir, true, launch)
-                            }) {
-                                state.just_copied_commandline = true;
-                                state
-                                    .clipboard
-                                    .get_or_insert_with(|| Clipboard::new().unwrap())
-                                    .set_text(format!("{:?}", cmd))
-                                    .unwrap();
-                            }
+                        if let Some(cmd) = active_profile.as_deref().and_then(|p| {
+                            let launch = Launch::Play {
+                                record: p.recording,
+                                warp: None,
+                            };
+                            p.build_cmd(&state.profiles_dir, true, launch)
+                        }) {
+                            copy_commandline(state, &cmd);
                         }
-                    }
-                    KeyCode::Char('s') if k.modifiers.contains(KeyModifiers::ALT) => {
-                        cd_to_path_or_home(
-                            &mut state.file_explorer,
-                            &mut state.file_explorer_path,
-                            Some(state.screenshot_folder.clone()),
-                        );
-                        state.active_screen = Screen::ScreenshotFolderBrowser;
                     }
                     KeyCode::Char('l')
                         if active_profile
@@ -1037,13 +1029,6 @@ pub fn handle_main_screen_event(
                             .is_some_and(Profile::supports_levelstat) =>
                     {
                         open_levelstat_screen(state);
-                    }
-                    KeyCode::Char('o') => {
-                        if k.modifiers.contains(KeyModifiers::ALT) {
-                            state.profile_ordering =
-                                cycle(&ProfileSorting::ALL, state.profile_ordering);
-                            sort_profiles(state);
-                        }
                     }
                     _ => {}
                 }
@@ -1053,13 +1038,112 @@ pub fn handle_main_screen_event(
     }
 }
 
+/// Changes a profile option by its hotkey, `false` if `key` isn't one.
+pub fn handle_profile_option_key(key: &KeyEvent, state: &mut State) -> bool {
+    if !key.modifiers.contains(KeyModifiers::CONTROL) {
+        return false;
+    }
+    let Some(profile) = state.profiles.get_mut(state.active_profile_idx) else {
+        return false;
+    };
+    match key.code {
+        KeyCode::Char('l') => {
+            if profile.supports_complevel() {
+                profile.complevel = cycle(&profile.complevel_choices(), profile.complevel);
+            }
+        }
+        KeyCode::Char('s') => {
+            let skills: Vec<_> = std::iter::once(None).chain(SKILLS.map(Some)).collect();
+            profile.skill = cycle(&skills, profile.skill);
+        }
+        KeyCode::Char('t') => {
+            let choices = profile.longtics_choices();
+            if choices.len() > 1 {
+                profile.longtics = cycle(&choices, profile.usable_longtics());
+            }
+        }
+        KeyCode::Char('u') => open_proton_picker(state),
+        KeyCode::Char('p') => {
+            profile.primerun_mode = cycle(&WrapperMode::ALL, profile.primerun_mode);
+        }
+        KeyCode::Char('h') /* Ctrl+M is Enter in many terminals */ => {
+            profile.mangohud_mode = cycle(&WrapperMode::ALL, profile.mangohud_mode);
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Changes a global option by its hotkey, which is with Alt.
+fn handle_global_option_key(key: &KeyEvent, state: &mut State) {
+    match key.code {
+        KeyCode::Char('c') => state.color_scheme = cycle(&ThemeType::ALL, state.color_scheme),
+        KeyCode::Char('o') => {
+            state.profile_ordering = cycle(&ProfileSorting::ALL, state.profile_ordering);
+            sort_profiles(state);
+        }
+        KeyCode::Char('s') => {
+            let folder = state.screenshot_folder.clone();
+            open_folder_browser(state, Screen::ScreenshotFolderBrowser, folder);
+        }
+        KeyCode::Char('d') => {
+            let folder = state.demo_folder.clone();
+            open_folder_browser(state, Screen::DemoFolderBrowser, folder);
+        }
+        _ => {}
+    }
+}
+
+fn open_folder_browser(state: &mut State, browser: Screen, folder: String) {
+    cd_to_path_or_home(
+        &mut state.file_explorer,
+        &mut state.file_explorer_path,
+        Some(folder),
+    );
+    state.active_screen = browser;
+}
+
+pub fn edit_extra_args(state: &mut State) {
+    if let Some(profile) = state.profiles.get(state.active_profile_idx) {
+        let extra_args = profile.extra_args.clone().unwrap_or_default();
+        state.extra_args_input = Some(TextInput::new(extra_args));
+    }
+}
+
+/// Handles a key while the extra args are being edited.
+pub fn handle_extra_args_key(key: &KeyEvent, state: &mut State) {
+    let Some(input) = state.extra_args_input.as_mut() else {
+        return;
+    };
+    match input.handle_key(key) {
+        TextInputAction::Submit => {
+            if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
+                profile.set_extra_args(input.value());
+            }
+            state.extra_args_input = None;
+        }
+        TextInputAction::Cancel => state.extra_args_input = None,
+        TextInputAction::None => {}
+    }
+}
+
+pub fn copy_commandline(state: &mut State, cmd: &Command) {
+    state.just_copied_commandline = true;
+    state
+        .clipboard
+        .get_or_insert_with(|| Clipboard::new().unwrap())
+        .set_text(format!("{cmd:?}"))
+        .unwrap();
+}
+
 /// Shorter sessions (e.g. crashes, quick config checks) leave stats and levelstat untouched,
 /// unless they recorded a demo or completed a level.
 const MIN_COUNTED_SESSION: Duration = Duration::from_secs(60);
 
 pub enum Run<'a> {
     Play,
-    Warp(WarpTo<'a>),
+    /// To a map
+    Warp(&'a str),
     /// Leaves stats, levelstat and demos untouched
     Playback(&'a str),
 }
@@ -1142,9 +1226,9 @@ pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), Strin
     let launch = match run {
         Run::Playback(demo) => Launch::Playback { demo },
         Run::Play => Launch::Play { record, warp: None },
-        Run::Warp(warp) => Launch::Play {
+        Run::Warp(map) => Launch::Play {
             record,
-            warp: Some(warp),
+            warp: Some(map),
         },
     };
     let Some(mut cmd) = profile.build_cmd(&state.profiles_dir, true, launch) else {
@@ -1601,7 +1685,10 @@ mod tests {
 
         state.profiles[0].set_extra_args("-cl 11 -uv");
         assert_eq!(complevel_label(&state.profiles[0]), "-cl 11 (extra args)");
-        assert_eq!(launch_skill_label(&state.profiles[0]), "-uv (extra args)");
+        assert_eq!(
+            launch_skill_label(&state.profiles[0], false),
+            "-uv (extra args)"
+        );
         state.profiles[0].extra_args = None;
 
         state.profiles[0].complevel = Some(Complevel::Mbf21);

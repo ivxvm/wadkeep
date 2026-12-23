@@ -40,20 +40,14 @@ impl ToString for WrapperMode {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct WarpTo<'a> {
-    /// One of the names `Profile::warp_maps` gives
-    pub map: &'a str,
-    pub skill: u8,
-}
-
 /// What a run of the profile does besides playing it.
 #[derive(Clone, Copy)]
 pub enum Launch<'a> {
     /// Recording a demo too if `record` and the port supports it, starting on `warp` if given
     Play {
         record: bool,
-        warp: Option<WarpTo<'a>>,
+        /// One of the names `Profile::warp_maps` gives
+        warp: Option<&'a str>,
     },
     Playback {
         demo: &'a str,
@@ -81,8 +75,7 @@ pub struct Profile {
     pub last_session_playtime: Duration,
     /// `None` leaves it to the port, or to `wad_complevel` when recording
     pub complevel: Option<Complevel>,
-    /// `None` leaves it to the port, or is `DEFAULT_SKILL` when recording needs one.
-    /// The warp screen has its own.
+    /// `None` leaves it to the port, or is `DEFAULT_SKILL` for a warp or when recording needs one
     pub skill: Option<u8>,
     /// Turning precision: `true` is long tics, `false` is short ones, also when not recording.
     /// `None` records with long ones if that doesn't change the demo format.
@@ -202,9 +195,10 @@ impl Profile {
                 {
                     argv.extend(["-complevel".into(), complevel_arg(complevel, iwad).into()]);
                 }
-                if let Some(WarpTo { map, skill }) = warp {
-                    argv.extend(warp_args(map, skill));
-                } else if let Some(skill) = self.launch_skill(record)
+                if let Some(map) = warp {
+                    argv.extend(warp_args(map));
+                }
+                if let Some(skill) = self.launch_skill(record, warp.is_some())
                     && extra_skill(&extra_args).is_none()
                 {
                     argv.extend(["-skill".into(), skill.to_string()]);
@@ -385,10 +379,24 @@ impl Profile {
         }
     }
 
-    /// Like `launch_complevel`, for the skill of a launch without a warp.
-    pub fn launch_skill(&self, record: bool) -> Option<u8> {
-        let needs_skill = record && self.recording_needs_complevel_and_skill();
+    /// Like `launch_complevel`, for the skill. A warp skips the menu it's chosen in, so
+    /// it always gets one.
+    pub fn launch_skill(&self, record: bool, is_warp: bool) -> Option<u8> {
+        let needs_skill = is_warp || (record && self.recording_needs_complevel_and_skill());
         self.skill.or(needs_skill.then_some(DEFAULT_SKILL))
+    }
+
+    /// The skill a warp plays on, from extra args if they set it.
+    pub fn warp_skill(&self) -> u8 {
+        let extra = extra_skill(&self.extra_args_list());
+        let extra_skill = extra.and_then(|arg| match arg.as_str() {
+            "-uv" => Some(4),
+            "-nm" => Some(5),
+            _ => arg.split_whitespace().nth(1)?.parse().ok(),
+        });
+        extra_skill
+            .or(self.launch_skill(self.recording, true))
+            .unwrap_or(DEFAULT_SKILL)
     }
 
     pub fn supports_complevel(&self) -> bool {
@@ -624,14 +632,20 @@ mod tests {
             "-complevel 21 -skill 4 -longtics -record demo"
         );
         profile.wad_complevel = Some(Complevel::Boom);
-        let warp = Some(WarpTo {
-            map: "MAP07",
-            skill: 3,
-        });
+        let warp = Some("MAP07");
         assert_eq!(
             args(&profile, true, warp),
-            "-complevel 9 -warp 7 -skill 3 -record demo"
+            "-complevel 9 -warp 7 -skill 4 -record demo"
         );
+        assert_eq!(args(&profile, false, warp), "-warp 7 -skill 4");
+        profile.skill = Some(3);
+        assert_eq!(args(&profile, false, warp), "-warp 7 -skill 3");
+        profile.set_extra_args("-skill 5");
+        assert_eq!(args(&profile, false, warp), "-warp 7 -skill 5");
+        assert_eq!(profile.warp_skill(), 5);
+        profile.set_extra_args("-uv");
+        assert_eq!(profile.warp_skill(), 4);
+        profile.extra_args = None;
         profile.complevel = Some(Complevel::Vanilla);
         profile.skill = Some(5);
         assert_eq!(args(&profile, false, None), "-complevel 2 -skill 5");

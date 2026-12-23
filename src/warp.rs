@@ -13,20 +13,10 @@ pub const SKILLS: std::ops::RangeInclusive<u8> = 1..=5;
 pub const MAX_INPUT_LEN: usize = 2;
 
 /// Warp screen choices, kept per profile; only the warp screen uses them.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WarpOptions {
     pub input: String,
-    pub skill: u8,
-}
-
-impl Default for WarpOptions {
-    fn default() -> Self {
-        Self {
-            input: String::new(),
-            skill: DEFAULT_SKILL,
-        }
-    }
 }
 
 impl WarpOptions {
@@ -83,8 +73,8 @@ pub fn read_wad_maps(path: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `-warp` and `-skill` arguments; `map` is one of `wad_maps`.
-pub fn warp_args(map: &str, skill: u8) -> Vec<String> {
+/// `-warp` arguments; `map` is one of `wad_maps`.
+pub fn warp_args(map: &str) -> Vec<String> {
     let mut args = vec!["-warp".to_string()];
     match EPISODE_MAP_REGEX.captures(map) {
         Some(c) => args.extend([c[1].to_string(), c[2].to_string()]),
@@ -94,7 +84,6 @@ pub fn warp_args(map: &str, skill: u8) -> Vec<String> {
                 .to_string(),
         ),
     }
-    args.extend(["-skill".to_string(), skill.to_string()]);
     args
 }
 
@@ -135,7 +124,6 @@ mod tests {
     fn options(input: &str) -> WarpOptions {
         WarpOptions {
             input: input.into(),
-            ..Default::default()
         }
     }
 
@@ -165,9 +153,9 @@ mod tests {
 
     #[test]
     fn args() {
-        assert_eq!(warp_args("MAP15", 4), ["-warp", "15", "-skill", "4"]);
-        assert_eq!(warp_args("MAP07", 3), ["-warp", "7", "-skill", "3"]);
-        assert_eq!(warp_args("E1M5", 5), ["-warp", "1", "5", "-skill", "5"]);
+        assert_eq!(warp_args("MAP15"), ["-warp", "15"]);
+        assert_eq!(warp_args("MAP07"), ["-warp", "7"]);
+        assert_eq!(warp_args("E1M5"), ["-warp", "1", "5"]);
     }
 
     #[test]

@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Warp screen shows the selected map's monster count on the current skill, items, secrets and par time
+- Warp screen shows the commandline, including the selected map, and profile options, with the same hotkeys as on the main screen
+
 ### Changed
 
 - "Longtics" profile option (Ctrl+T) is now "Tics": Auto, Long or Short. Short passes `-shorttics`, also when not recording, so it can be forced where a port records with long tics by default, as with MBF21 in Woof
+- Warp screen uses the Skill profile option (Ctrl+S) instead of its own skill, which is no longer kept. Auto still warps on Ultra-Violence
 - `wadkeep info` prints "tics" instead of "longtics"
 
 ## [1.2.0] - 2026-12-22

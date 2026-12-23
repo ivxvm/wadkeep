@@ -1,9 +1,17 @@
-//! Level names for the warp screen, from the IWAD and the profile's files in load order.
+//! Level names and par times for the warp screen, from the IWAD and the profile's files in
+//! load order, along with DEHACKED changes to things.
 //! A pk3's are not read.
 
 use crustywad::Wad;
 use regex::Regex;
-use std::{collections::HashMap, fs, path::Path, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+    sync::LazyLock,
+};
+
+use crate::warp::is_map_lump;
 
 /// "level 1: ", "E1M1:  ", "MAP01: ", repeating what the list already shows
 static NAME_PREFIX_REGEX: LazyLock<Regex> =
@@ -19,6 +27,17 @@ static MAPINFO_ENTRY_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?im)^\s*map\s+(\w+)\s+"((?:[^"\\]|\\.)*)""#).unwrap());
 static DEHACKED_TEXT_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^text\s+(\d+)\s+(\d+)").unwrap());
+/// Quoted text, a map's start, or its par time in seconds: `partime = 30` in UMAPINFO, `par 30`
+/// or `par = 30` in MAPINFO
+static MAP_PAR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)"(?:[^"\\]|\\.)*"|\bmap\s+(\w+)|\bpar(?:time)?\s*=?\s*(\d+)"#).unwrap()
+});
+static DEHACKED_THING_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^thing\s+(\d+)").unwrap());
+/// `par 14 230` for MAP14, `par 3 5 120` for E3M5
+static DEHACKED_PAR_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^par\s+(\d+)\s+(\d+)(?:\s+(\d+))?").unwrap());
+
 /// Decides which DEHACKED strings name the maps and which names are built in.
 #[derive(Clone, Copy, PartialEq)]
 enum Game {
@@ -94,19 +113,42 @@ impl Game {
             Self::Other => Vec::new(),
         }
     }
+
+    /// `(map, seconds)` as the ports have them built in; Plutonia and TNT get Doom 2's.
+    fn builtin_pars(self) -> Vec<(String, u32)> {
+        match self {
+            Self::Doom => (DOOM_PARS.iter().enumerate())
+                .flat_map(|(e, pars)| {
+                    (pars.iter().enumerate())
+                        .map(move |(m, par)| (format!("E{}M{}", e + 1, m + 1), *par))
+                })
+                .collect(),
+            Self::Doom2 | Self::Plutonia | Self::Tnt => (DOOM2_PARS.iter().enumerate())
+                .map(|(i, par)| (format!("MAP{:02}", i + 1), *par))
+                .collect(),
+            Self::Heretic | Self::Other => Vec::new(),
+        }
+    }
 }
 
-/// Names found in one kind of source, later files overriding earlier ones.
+/// Names and par times found in one kind of source, later files overriding earlier ones.
 #[derive(Default)]
 struct Found {
     umapinfo: HashMap<String, String>,
     zmapinfo: HashMap<String, String>,
     mapinfo: HashMap<String, String>,
     dehacked: HashMap<String, String>,
+    umapinfo_pars: HashMap<String, u32>,
+    zmapinfo_pars: HashMap<String, u32>,
+    mapinfo_pars: HashMap<String, u32>,
+    dehacked_pars: HashMap<String, u32>,
+    thing_patches: Vec<ThingPatch>,
 }
 
 impl Found {
-    fn add_dehacked(&mut self, patch: &Dehacked, game: Game) {
+    fn add_dehacked(&mut self, patch: Dehacked, game: Game) {
+        self.dehacked_pars.extend(patch.pars);
+        self.thing_patches.extend(patch.things);
         for (key, value) in &patch.strings {
             if let Some(map) = dehacked_key_map(key, game) {
                 self.dehacked.insert(map, value.clone());
@@ -130,10 +172,19 @@ impl Found {
         for lump in wad.lumps() {
             let text = || String::from_utf8_lossy(wad.lump_data(lump)).into_owned();
             match lump.name().to_ascii_uppercase().as_str() {
-                "UMAPINFO" => self.umapinfo.extend(parse_umapinfo(&text())),
-                "ZMAPINFO" => self.zmapinfo.extend(parse_mapinfo(&text(), false)),
-                "MAPINFO" => self.mapinfo.extend(parse_mapinfo(&text(), true)),
-                "DEHACKED" => self.add_dehacked(&parse_dehacked(&text()), game),
+                "UMAPINFO" => {
+                    self.umapinfo.extend(parse_umapinfo(&text()));
+                    self.umapinfo_pars.extend(parse_pars(&text(), false));
+                }
+                "ZMAPINFO" => {
+                    self.zmapinfo.extend(parse_mapinfo(&text(), false));
+                    self.zmapinfo_pars.extend(parse_pars(&text(), false));
+                }
+                "MAPINFO" => {
+                    self.mapinfo.extend(parse_mapinfo(&text(), true));
+                    self.mapinfo_pars.extend(parse_pars(&text(), true));
+                }
+                "DEHACKED" => self.add_dehacked(parse_dehacked(&text()), game),
                 _ => {}
             }
         }
@@ -158,12 +209,27 @@ fn strip_name_prefix(name: &str) -> String {
     }
 }
 
-/// Map lump name to its level name. Taken from UMAPINFO, then ZMAPINFO, MAPINFO, DEHACKED
-/// (lumps and .deh/.bex files), and last the names built into the ports for original IWADs,
-/// which they also show for maps replaced without a name.
-pub fn read_map_names(iwad: Option<&str>, files: &[String]) -> HashMap<String, String> {
+/// What the profile's files say about maps, by map lump name.
+#[derive(Default)]
+pub struct MapTexts {
+    pub names: HashMap<String, String>,
+    /// In seconds
+    pub pars: HashMap<String, u32>,
+    pub thing_patches: Vec<ThingPatch>,
+}
+
+pub fn is_wad(path: &str) -> bool {
+    (Path::new(path).extension()).is_some_and(|e| e.eq_ignore_ascii_case("wad"))
+}
+
+/// Names and par times are taken from UMAPINFO, then ZMAPINFO, MAPINFO, DEHACKED
+/// (lumps and .deh/.bex/.hhe files), and last the names built into the ports for original IWADs,
+/// which they also show for maps replaced without a name. Built-in par times aren't used for
+/// replaced maps, which they say nothing about.
+pub fn read_map_texts(iwad: Option<&str>, files: &[String]) -> MapTexts {
     let (game, is_original_iwad) = iwad.map_or((Game::Other, false), Game::of_iwad);
     let mut found = Found::default();
+    let mut replaced_maps = HashSet::new();
     for path in iwad.into_iter().chain(files.iter().map(String::as_str)) {
         let extension = Path::new(path)
             .extension()
@@ -172,20 +238,36 @@ pub fn read_map_names(iwad: Option<&str>, files: &[String]) -> HashMap<String, S
             Some("wad") => {
                 if let Ok(wad) = Wad::from_path_mapped(path) {
                     found.add_wad(&wad, game);
+                    if iwad != Some(path) {
+                        let lumps = wad.lumps().iter().map(|l| l.name());
+                        replaced_maps.extend(lumps.filter(|l| is_map_lump(l)).map(String::from));
+                    }
                 }
             }
-            Some("deh" | "bex") => {
+            Some("deh" | "bex" | "hhe") => {
                 if let Ok(bytes) = fs::read(path) {
-                    found.add_dehacked(&parse_dehacked(&String::from_utf8_lossy(&bytes)), game);
+                    found.add_dehacked(parse_dehacked(&String::from_utf8_lossy(&bytes)), game);
                 }
             }
             _ => {}
         }
     }
-    let builtin = match is_original_iwad {
-        true => game.builtin_names(),
-        false => Vec::new(),
+    let (builtin, builtin_pars) = match is_original_iwad {
+        true => (game.builtin_names(), game.builtin_pars()),
+        false => (Vec::new(), Vec::new()),
     };
+    let mut pars: HashMap<String, u32> = (builtin_pars.into_iter())
+        .filter(|(map, _)| !replaced_maps.contains(map))
+        .collect();
+    for source in [
+        found.dehacked_pars,
+        found.mapinfo_pars,
+        found.zmapinfo_pars,
+        found.umapinfo_pars,
+    ] {
+        pars.extend(source);
+    }
+    pars.retain(|_, par| *par > 0);
     let mut names: HashMap<String, String> = builtin
         .into_iter()
         .map(|(map, name)| (map, name.to_string()))
@@ -198,11 +280,16 @@ pub fn read_map_names(iwad: Option<&str>, files: &[String]) -> HashMap<String, S
     ] {
         names.extend(source);
     }
-    names
+    let names = names
         .into_iter()
         .map(|(map, name)| (map, strip_name_prefix(&name)))
         .filter(|(_, name)| !name.is_empty())
-        .collect()
+        .collect();
+    MapTexts {
+        names,
+        pars,
+        thing_patches: found.thing_patches,
+    }
 }
 
 // Parsers. Names are returned as written, prefixes like "level 1: " included.
@@ -227,12 +314,41 @@ fn parse_mapinfo(text: &str, semicolon_comments: bool) -> Vec<(String, String)> 
         .collect()
 }
 
+/// `(map, seconds)` from UMAPINFO, MAPINFO or ZMAPINFO.
+fn parse_pars(text: &str, semicolon_comments: bool) -> Vec<(String, u32)> {
+    let text = strip_comments(text, semicolon_comments);
+    let mut map = None;
+    let mut pars = Vec::new();
+    for caps in MAP_PAR_REGEX.captures_iter(&text) {
+        if let Some(name) = caps.get(1) {
+            map = Some(normalize_map(name.as_str()));
+        } else if let (Some(map), Some(par)) = (&map, caps.get(2))
+            && let Ok(par) = par.as_str().parse()
+        {
+            pars.push((map.clone(), par));
+        }
+    }
+    pars
+}
+
+/// A line of a DEHACKED `Thing` block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThingPatch {
+    pub number: u32,
+    /// Lowercase, e.g. "id #" or "bits"
+    pub key: String,
+    pub value: String,
+}
+
 #[derive(Debug, Default, PartialEq)]
 struct Dehacked {
     /// BEX `[STRINGS]` entries, e.g. `("HUSTR_1", "level 1: Foo")`, keys uppercased
     strings: Vec<(String, String)>,
     /// `Text` blocks: original text and its replacement
     texts: Vec<(String, String)>,
+    /// BEX `[PARS]` entries, in seconds
+    pars: Vec<(String, u32)>,
+    things: Vec<ThingPatch>,
 }
 
 /// A DEHACKED lump or a .deh/.bex patch.
@@ -242,16 +358,43 @@ fn parse_dehacked(text: &str) -> Dehacked {
     let mut rest = text.as_str();
     let mut result = Dehacked::default();
     let mut in_strings = false;
+    let mut in_pars = false;
+    let mut thing = None;
     while let Some(line) = next_line(&mut rest) {
         let trimmed = line.trim();
         if let Some(caps) = DEHACKED_TEXT_REGEX.captures(trimmed) {
-            in_strings = false;
+            (in_strings, in_pars, thing) = (false, false, None);
             // Both texts follow the header line directly and may span lines
             let old = take_chars(&mut rest, caps[1].parse().unwrap_or(0));
             let new = take_chars(&mut rest, caps[2].parse().unwrap_or(0));
             result.texts.push((old.to_string(), new.to_string()));
         } else if trimmed.starts_with('[') {
             in_strings = trimmed.eq_ignore_ascii_case("[strings]");
+            in_pars = trimmed.eq_ignore_ascii_case("[pars]");
+            thing = None;
+        } else if let Some(caps) = DEHACKED_THING_REGEX.captures(trimmed) {
+            (in_strings, in_pars) = (false, false);
+            thing = caps[1].parse().ok();
+        } else if in_pars {
+            if let Some(caps) = DEHACKED_PAR_REGEX.captures(trimmed) {
+                let number = |i| caps.get(i).and_then(|c| c.as_str().parse::<u32>().ok());
+                match (number(1), number(2), number(3)) {
+                    (Some(e), Some(m), Some(par)) => result.pars.push((format!("E{e}M{m}"), par)),
+                    (Some(m), Some(par), None) => result.pars.push((format!("MAP{m:02}"), par)),
+                    _ => {}
+                }
+            }
+        } else if let Some(number) = thing {
+            match trimmed.split_once('=') {
+                Some((key, value)) => result.things.push(ThingPatch {
+                    number,
+                    key: key.trim().to_ascii_lowercase(),
+                    value: value.trim().to_string(),
+                }),
+                // A blank line or another block's header ends the thing
+                None if !trimmed.starts_with('#') => thing = None,
+                None => {}
+            }
         } else if in_strings
             && !trimmed.starts_with('#')
             && let Some((key, value)) = trimmed.split_once('=')
@@ -365,6 +508,18 @@ fn skip_line(chars: &mut std::iter::Peekable<std::str::Chars>, result: &mut Stri
         }
     }
 }
+
+// In seconds, as the ports have them built in, those of episode 4 from the BFG Edition
+const DOOM_PARS: [[u32; 9]; 4] = [
+    [30, 75, 120, 90, 165, 180, 180, 30, 165],
+    [90, 90, 90, 120, 90, 360, 240, 30, 170],
+    [90, 45, 90, 150, 90, 90, 165, 30, 135],
+    [165, 255, 135, 150, 180, 390, 135, 360, 180],
+];
+const DOOM2_PARS: [u32; 32] = [
+    30, 90, 120, 120, 90, 150, 120, 120, 270, 90, 210, 150, 150, 150, 210, 150, 420, 150, 210, 150,
+    240, 150, 180, 150, 150, 300, 330, 420, 300, 180, 120, 30,
+];
 
 // Names the stock IWADs don't contain, as the ports have them built in, capitalized for display.
 
@@ -521,6 +676,50 @@ mod tests {
     }
 
     #[test]
+    fn dehacked_things_and_pars() {
+        let text = "Thing 12 (Imp)\nID # = 20001\n# comment\nBits = SOLID+COUNTKILL\n\n\
+            Frame 5\nDuration = 3\n\
+            Thing 13\nHit points = 5\n\
+            [PARS]\npar 14 230\nPar 3 5 120\n\
+            [STRINGS]\npar 1 2 = no\n";
+        let parsed = parse_dehacked(text);
+        let things: Vec<_> = (parsed.things.iter())
+            .map(|t| (t.number, t.key.as_str(), t.value.as_str()))
+            .collect();
+        assert_eq!(
+            things,
+            [
+                (12, "id #", "20001"),
+                (12, "bits", "SOLID+COUNTKILL"),
+                (13, "hit points", "5"),
+            ]
+        );
+        assert_eq!(
+            parsed.pars,
+            [("MAP14".to_string(), 230), ("E3M5".to_string(), 120)]
+        );
+    }
+
+    #[test]
+    fn mapinfo_pars() {
+        let umapinfo = r#"map MAP01 { levelname = "map 5 par 9" partime = 90 }
+            map MAP02 { next = "MAP03" }
+            map E1M1 { ParTime = 30 }"#;
+        let expected = [("MAP01".to_string(), 90), ("E1M1".to_string(), 30)];
+        assert_eq!(parse_pars(umapinfo, false), expected);
+        let mapinfo = "map 1 \"One\"\npar 90\n;par 5\nmap E1M1 \"Two\"\n{\npar = 30\n}";
+        assert_eq!(parse_pars(mapinfo, true), expected);
+    }
+
+    #[test]
+    fn builtin_pars() {
+        let pars = read_map_texts(Some("/missing/DOOM2.WAD"), &[]).pars;
+        assert_eq!((pars["MAP01"], pars["MAP32"]), (30, 30));
+        let pars = read_map_texts(Some("/missing/doom.wad"), &[]).pars;
+        assert_eq!((pars["E1M1"], pars["E4M9"]), (30, 180));
+    }
+
+    #[test]
     fn prefixes() {
         assert_eq!(
             strip_name_prefix("level 15: industrial zone"),
@@ -560,7 +759,7 @@ mod tests {
 
     #[test]
     fn priority_and_text_blocks() {
-        let dir = std::env::temp_dir().join(format!("wadkeep-mapnames-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wadkeep-maptexts-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let first = dir.join("first.bex");
         let second = dir.join("second.deh");
@@ -571,15 +770,15 @@ mod tests {
         .unwrap();
         fs::write(&second, "Text 17 16\nlevel 1: entrywaylevel 1: Lobby\n").unwrap();
         let files = [first, second].map(|p| p.display().to_string());
-        let names = read_map_names(Some("/missing/DOOM2.WAD"), &files);
+        let names = read_map_texts(Some("/missing/DOOM2.WAD"), &files).names;
         assert_eq!(names["MAP01"], "Lobby");
         assert_eq!(names["MAP02"], "Kept");
         assert_eq!(names["MAP15"], "Industrial Zone");
         assert_eq!(names["MAP33"], "Betray");
 
-        let freedoom = read_map_names(Some("/missing/freedoom2.wad"), &[]);
-        assert!(freedoom.is_empty());
-        let heretic = read_map_names(Some("/missing/heretic.wad"), &[]);
+        let freedoom = read_map_texts(Some("/missing/freedoom2.wad"), &[]);
+        assert!(freedoom.names.is_empty() && freedoom.pars.is_empty());
+        let heretic = read_map_texts(Some("/missing/heretic.wad"), &[]).names;
         assert_eq!(heretic["E3M8"], "D'Sparil's Keep");
         fs::remove_dir_all(dir).ok();
     }

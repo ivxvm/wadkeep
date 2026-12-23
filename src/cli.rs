@@ -668,7 +668,7 @@ fn print_profile_info(profile: &Profile) {
     };
     print_values(&[
         ("complevel", complevel_label(profile)),
-        ("skill", launch_skill_label(profile)),
+        ("skill", launch_skill_label(profile, false)),
         ("tics", tics_label(profile)),
         ("umu-run", proton),
         ("prime-run", wrapper_mode(profile.primerun_mode)),
