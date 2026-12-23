@@ -2,10 +2,14 @@ use chrono::prelude::*;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs, io,
+    collections::HashSet,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::LazyLock,
 };
+
+use crate::levelstat::levelstat_map;
 
 /// Ports add it to the `-record` name.
 const DEMO_EXTENSION: &str = "lmp";
@@ -100,6 +104,68 @@ pub fn levelstat_path(demo_path: &Path) -> PathBuf {
 pub fn write_levelstat(demo_path: &Path, lines: &[String]) -> io::Result<()> {
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(levelstat_path(demo_path), text)
+}
+
+/// Episode and map a demo starts on, from the `header` it begins with; `None` if its format
+/// is unknown. The episode means nothing in games without them.
+fn demo_start(header: &[u8]) -> Option<(u8, u8)> {
+    const SIGNATURE: usize = 6;
+    let version = *header.first()?;
+    let rest = &header[1..];
+    let episode_offset = match version {
+        // Doom 1.2 and older, Heretic: starts with the skill instead of a version
+        0..=4 => 1,
+        // Vanilla; 111 has long tics
+        104..=111 => 2,
+        // LxDoom, without the compatibility flag of other Boom and MBF formats
+        203 if rest.get(1) == Some(&b'B') => 1 + SIGNATURE + 1,
+        200..=203 | 210..=214 => 1 + SIGNATURE + 2,
+        // MBF21
+        221 => 1 + SIGNATURE + 1,
+        // Eternity: version, subversion, compatibility flag, skill
+        255 if rest.starts_with(b"ETERN") => 1 + SIGNATURE + 4 + 1 + 1 + 1,
+        // Extended headers, put before one of the above
+        255 if rest.starts_with(b"\x1dDSDA\xe6") => {
+            let data_size = match rest.get(SIGNATURE)? {
+                0 => 0,
+                1 => 8,
+                2 => 9,
+                3 => 10,
+                _ => return None,
+            };
+            return demo_start(rest.get(SIGNATURE + 1 + data_size..)?);
+        }
+        255 if rest.starts_with(b"PR+UM") => {
+            const EXTENSION: usize = 1 + 2 + 1 + 8 + 8; // Version, count, name length, name, map
+            return demo_start(rest.get(SIGNATURE + EXTENSION..)?);
+        }
+        _ => return None,
+    };
+    Some((
+        *header.get(episode_offset)?,
+        *header.get(episode_offset + 1)?,
+    ))
+}
+
+/// Maps the demo at `path` is known to contain: the one it starts on and those in the
+/// levelstat beside it. `has_episodes` tells how the game names its maps.
+pub fn demo_maps(path: &Path, has_episodes: bool) -> HashSet<String> {
+    const MAX_HEADER: u64 = 128;
+    let mut header = Vec::new();
+    if let Ok(file) = fs::File::open(path) {
+        file.take(MAX_HEADER).read_to_end(&mut header).ok();
+    }
+    let start = demo_start(&header).map(|(episode, map)| match has_episodes {
+        true => format!("E{episode}M{map}"),
+        false => format!("MAP{map:02}"),
+    });
+    let text = fs::read(levelstat_path(path)).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    // Downloaded demos come with a text file about them there instead
+    let completed = (text.lines().filter(|l| l.contains("K:")))
+        .filter_map(levelstat_map)
+        .map(String::from);
+    start.into_iter().chain(completed).collect()
 }
 
 /// Deletes the demo with its levelstat; either one missing is fine.
@@ -234,6 +300,62 @@ mod tests {
         delete_demo_files(Path::new(&renamed)).unwrap();
         assert!(!target_dir.join("MAP01 UV-Max.lmp").exists());
         assert!(!target_dir.join("MAP01 UV-Max.txt").exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn starts_of_demo_formats() {
+        let mbf21 = b"\xdd\x1dMBF\xe6\0\x03\x01\x07\0";
+        let extended = |prefix: &[u8]| [prefix, mbf21].concat();
+        for (header, start) in [
+            (&b"\x03\x01\x05\x01"[..], Some((1, 5))),
+            (b"\x6d\x03\x02\x04\0", Some((2, 4))),
+            (b"\x6f\x03\x01\x0f\0", Some((1, 15))),
+            (b"\xca\x1dBoom\xe6\0\x03\x01\x09\0", Some((1, 9))),
+            (b"\xcb\x1dMBF\xe6\0\0\x03\x01\x09\0", Some((1, 9))),
+            (b"\xcb\x1dBoom\xe6\x03\x01\x09\0", Some((1, 9))),
+            (mbf21, Some((1, 7))),
+            (
+                &extended(b"\xff\x1dDSDA\xe6\x01\0\0\0\0\0\0\0\0"),
+                Some((1, 7)),
+            ),
+            (
+                &extended(b"\xffPR+UM\0\x01\x01\0\x08UMAPINFOMAP07\0\0\0"),
+                Some((1, 7)),
+            ),
+            (
+                b"\xffETERN\0\x90\x01\0\0\x07\0\x03\x01\x0c\0",
+                Some((1, 12)),
+            ),
+            (b"\xffOTHER\0\x03\x01\x0c\0", None),
+            (&mbf21[..8], None),
+            (b"PK\x03\x04", None),
+            (b"", None),
+        ] {
+            assert_eq!(demo_start(header), start, "{header:?}");
+        }
+    }
+
+    #[test]
+    fn maps_from_header_and_levelstat() {
+        let dir = std::env::temp_dir().join(format!("wadkeep-demo-maps-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let demo = dir.join("run.lmp");
+        let maps = |has_episodes| {
+            let mut maps: Vec<String> = demo_maps(&demo, has_episodes).into_iter().collect();
+            maps.sort();
+            maps
+        };
+        assert!(maps(false).is_empty());
+        fs::write(&demo, b"\x6d\x03\x01\x02\0").unwrap();
+        assert_eq!(maps(false), ["MAP02"]);
+        assert_eq!(maps(true), ["E1M2"]);
+        fs::write(
+            levelstat_path(&demo),
+            "MAP03 - 0:32.11 (0:32)  K: 20/20  I: 5/9  S: 1/2\nMAP04 was too hard\n",
+        )
+        .unwrap();
+        assert_eq!(maps(false), ["MAP02", "MAP03"]);
         fs::remove_dir_all(dir).ok();
     }
 }

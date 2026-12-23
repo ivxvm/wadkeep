@@ -46,7 +46,7 @@ impl WarpOptions {
     /// The map `input` stands for, in the naming `maps` use; it may be missing from them.
     pub fn map(&self, maps: &[String]) -> Option<String> {
         let digits: Vec<u32> = self.input.chars().filter_map(|c| c.to_digit(10)).collect();
-        if maps.iter().any(|m| EPISODE_MAP_REGEX.is_match(m)) {
+        if has_episodes(maps) {
             match digits[..] {
                 [episode] => Some(format!("E{episode}M1")),
                 [episode, map] => Some(format!("E{episode}M{map}")),
@@ -57,6 +57,11 @@ impl WarpOptions {
             (number > 0).then(|| format!("MAP{number:02}"))
         }
     }
+}
+
+/// Whether `maps` are named ExMy rather than MAPxx.
+pub fn has_episodes(maps: &[String]) -> bool {
+    maps.iter().any(|m| EPISODE_MAP_REGEX.is_match(m))
 }
 
 pub fn is_map_lump(name: &str) -> bool {

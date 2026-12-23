@@ -11,7 +11,7 @@ const STATS_HEIGHT: u16 = 5 + SECTION_CHROME;
 // One content line; with less room a shrinkable section is hidden
 pub const SHRUNK_MIN_HEIGHT: u16 = 1 + SECTION_CHROME;
 // With less room, levelstat is hidden
-const LEVELSTAT_MIN_HEIGHT: u16 = 2 + SECTION_CHROME;
+pub const LEVELSTAT_MIN_HEIGHT: u16 = 2 + SECTION_CHROME;
 // Below this, the base commandline collapses to make room for profiles
 const MIN_PROFILE_ROWS: u16 = 5;
 

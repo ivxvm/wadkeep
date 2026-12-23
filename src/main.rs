@@ -87,6 +87,9 @@ struct State {
     warp_map_pars: std::collections::HashMap<String, u32>,
     #[serde(skip)]
     warp_map_stats: std::collections::HashMap<String, mapstats::MapStats>,
+    /// Maps in the active profile's demos, by demo path
+    #[serde(skip)]
+    warp_demo_maps: std::collections::HashMap<String, std::collections::HashSet<String>>,
     #[serde(skip)]
     should_exit: bool,
     #[serde(skip)]

@@ -565,6 +565,17 @@ fn render_levelstat(state: &State, frame: &mut Frame, area: Rect, profile: &Prof
 }
 
 /// Latest personal demos, then external ones, as many as fit.
+/// The demo's name, in the error color if its file is missing.
+pub fn demo_line<'a>(theme: &Theme, path: &'a str, is_external: bool) -> Line<'a> {
+    let stem = Path::new(path).file_stem().and_then(|s| s.to_str());
+    let style = match (fs::exists(path).unwrap_or(false), is_external) {
+        (false, _) => theme.file_error,
+        (true, true) => theme.sourceport,
+        (true, false) => theme.file_primary,
+    };
+    Line::from(stem.unwrap_or(path).set_style(style))
+}
+
 fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&Profile>) {
     // A hint with its value, on the bottom border like other hints
     let recording_hint = |with_label: bool| {
@@ -615,19 +626,8 @@ fn render_demos(state: &State, frame: &mut Frame, area: Rect, profile: Option<&P
         );
         return;
     }
-    let style = |path: &str, style| match fs::exists(path).unwrap_or(false) {
-        true => style,
-        false => state.theme.file_error,
-    };
-    let personal = (demos.iter().rev())
-        .map(|d| Line::from(d.stem().set_style(style(&d.path, state.theme.file_primary))));
-    let external = external_demos.iter().map(|path| {
-        let stem = Path::new(path).file_stem().and_then(|s| s.to_str());
-        Line::from(
-            stem.unwrap_or(path)
-                .set_style(style(path, state.theme.sourceport)),
-        )
-    });
+    let personal = (demos.iter().rev()).map(|d| demo_line(&state.theme, &d.path, false));
+    let external = (external_demos.iter()).map(|path| demo_line(&state.theme, path, true));
     frame.render_widget(List::new(personal.chain(external)), inner_area);
 }
 

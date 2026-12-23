@@ -15,8 +15,10 @@ use crate::{
     State,
     components::hints::{render_hints, split_off_hints},
     components::text_input::TEXT_INPUT_HINTS,
+    demos::demo_maps,
     helpers::wrap_index_offset,
     launch::{Run, run_active_profile},
+    levelstat::{LevelstatSession, fitting_sessions, levelstat_map},
     mapstats::read_map_stats,
     maptexts::read_map_texts,
     profile::{Launch, Profile},
@@ -25,8 +27,11 @@ use crate::{
         NEEDS_SOURCEPORT_AND_IWAD, commandline_input, commandline_prefix, copy_commandline,
         edit_extra_args, handle_extra_args_key, render_commandline,
     },
-    screens::main_layout::{SECTION_CHROME, SHRUNK_MIN_HEIGHT},
+    screens::levelstat_screen::levelstat_lines,
+    screens::main_layout::{LEVELSTAT_MIN_HEIGHT, SECTION_CHROME, SHRUNK_MIN_HEIGHT},
+    screens::main_screen::{demo_line, total_title},
     screens::profile_options::{handle_profile_option_key, render_profile_options},
+    warp::has_episodes,
 };
 
 const SELECT_MAP: &str = "Select a map first";
@@ -40,6 +45,21 @@ pub fn open_warp_screen(state: &mut State) {
         return;
     };
     let (source, maps) = profile.warp_maps();
+    let has_episodes = has_episodes(&maps);
+    let personal_demos = profile.personal_demos.iter().map(|demo| {
+        let mut maps = demo_maps(Path::new(&demo.path), has_episodes);
+        let sessions = profile.levelstats.iter();
+        maps.extend(
+            (sessions.filter(|s| s.started_at == demo.recorded_at))
+                .flat_map(|s| &s.lines)
+                .filter_map(|l| levelstat_map(l))
+                .map(String::from),
+        );
+        (demo.path.clone(), maps)
+    });
+    let external_demos = (profile.external_demos.iter())
+        .map(|path| (path.clone(), demo_maps(Path::new(path), has_episodes)));
+    state.warp_demo_maps = personal_demos.chain(external_demos).collect();
     state.warp_maps_source = source.map(String::from);
     state.warp_maps = maps;
     let texts = read_map_texts(profile.iwad.as_deref(), &profile.files);
@@ -80,22 +100,55 @@ fn warp_cmd(state: &State, profile: &Profile, include_extra: bool) -> Option<Com
     profile.build_cmd(&state.profiles_dir, include_extra, launch)
 }
 
+/// Sessions in which `map` was completed, latest first, with only its lines.
+fn map_sessions(profile: &Profile, map: &str) -> Vec<LevelstatSession> {
+    (profile.levelstats.iter())
+        .map(|session| LevelstatSession {
+            started_at: session.started_at,
+            lines: (session.lines.iter())
+                .filter(|l| levelstat_map(l) == Some(map))
+                .cloned()
+                .collect(),
+        })
+        .filter(|session| !session.lines.is_empty())
+        .collect()
+}
+
+/// Paths of the demos containing `map`, and whether each is external: personal ones newest
+/// first, then external ones.
+fn map_demos<'a>(state: &State, profile: &'a Profile, map: &str) -> Vec<(&'a str, bool)> {
+    let personal = (profile.personal_demos.iter().rev()).map(|d| (d.path.as_str(), false));
+    let external = (profile.external_demos.iter()).map(|path| (path.as_str(), true));
+    (personal.chain(external))
+        .filter(|(path, _)| (state.warp_demo_maps.get(*path)).is_some_and(|m| m.contains(map)))
+        .collect()
+}
+
 struct WarpLayout {
     map_area: Rect,
     maps_area: Rect,
     /// Empty, like `options_area`, without room for it
     map_info_area: Rect,
+    /// `None` if not requested, or without room for it
+    levelstat_area: Option<Rect>,
+    demos_area: Option<Rect>,
     commandline_area: Rect,
     options_area: Rect,
     /// Base commandline is shown as "..." so that extra args fit
     commandline_collapsed: bool,
 }
 
-/// Map field across the top, maps below it on the left; map info, commandline and options
-/// stacked on the right, the commandline taking the spare height. For lack of room the base
-/// commandline collapses first, then map info is hidden, then options shrink and hide.
+/// Map field across the top, maps below it on the left; map info, levelstat, demos, commandline
+/// and options stacked on the right. Levelstat and demos split the spare height, which goes to
+/// the commandline without them. For lack of room the base commandline collapses first, then
+/// demos are hidden, then levelstat, then map info, then options shrink and hide.
 /// `commandline_height` is as in `MainLayout::build`.
-fn warp_layout(area: Rect, commandline_height: impl Fn(u16, bool) -> u16) -> WarpLayout {
+fn warp_layout(
+    area: Rect,
+    with_levelstat: bool,
+    with_demos: bool,
+    commandline_height: impl Fn(u16, bool) -> u16,
+) -> WarpLayout {
     let [map_area, below_map] = Layout::vertical([Length(MAP_HEIGHT), Fill(1)]).areas(area);
     let [maps_area, details_area] = Layout::horizontal([Fill(1); 2]).areas(below_map);
     let full_height = commandline_height(details_area.width, false);
@@ -109,13 +162,50 @@ fn warp_layout(area: Rect, commandline_height: impl Fn(u16, bool) -> u16) -> War
         h if h >= SHRUNK_MIN_HEIGHT => h.min(OPTIONS_HEIGHT),
         _ => 0,
     };
-    let [map_info_area, commandline_area, options_area] =
-        Layout::vertical([Length(map_info_height), Fill(1), Length(options_height)])
-            .areas(details_area);
+    // For levelstat, demos and the commandline
+    let rest = room - map_info_height - options_height;
+    let lists_room = rest.saturating_sub(collapsed_height);
+    let levelstat_min = match with_levelstat && lists_room >= LEVELSTAT_MIN_HEIGHT {
+        true => LEVELSTAT_MIN_HEIGHT,
+        false => 0,
+    };
+    let demos_min = match with_demos && lists_room >= levelstat_min + SHRUNK_MIN_HEIGHT {
+        true => SHRUNK_MIN_HEIGHT,
+        false => 0,
+    };
+    let commandline_height = match (levelstat_min + demos_min, rest.checked_sub(full_height)) {
+        (0, _) => rest,
+        (lists_min, Some(left)) if left >= lists_min => full_height,
+        _ => collapsed_height,
+    };
+    let lists_height = rest - commandline_height;
+    let demos_height = match (levelstat_min, demos_min) {
+        (_, 0) => 0,
+        (0, _) => lists_height,
+        _ => (lists_height / 2)
+            .max(demos_min)
+            .min(lists_height - levelstat_min),
+    };
+    let [
+        map_info_area,
+        levelstat_area,
+        demos_area,
+        commandline_area,
+        options_area,
+    ] = Layout::vertical([
+        Length(map_info_height),
+        Length(lists_height - demos_height),
+        Length(demos_height),
+        Fill(1),
+        Length(options_height),
+    ])
+    .areas(details_area);
     WarpLayout {
         map_area,
         maps_area,
         map_info_area,
+        levelstat_area: (levelstat_min > 0).then_some(levelstat_area),
+        demos_area: (demos_min > 0).then_some(demos_area),
         commandline_area,
         options_area,
         commandline_collapsed: full_height > commandline_area.height,
@@ -155,14 +245,27 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
         map_area,
         maps_area,
         map_info_area,
+        levelstat_area,
+        demos_area,
         commandline_area,
         options_area,
         commandline_collapsed,
-    } = warp_layout(main_area, |width, collapsed| {
-        let inner_width = width.saturating_sub(SECTION_CHROME);
-        commandline_input.height(&prefix(collapsed), inner_width) + SECTION_CHROME
-    });
+    } = warp_layout(
+        main_area,
+        profile.supports_levelstat(),
+        profile.supports_demos(),
+        |width, collapsed| {
+            let inner_width = width.saturating_sub(SECTION_CHROME);
+            commandline_input.height(&prefix(collapsed), inner_width) + SECTION_CHROME
+        },
+    );
     render_map_info(state, frame, map_info_area, profile);
+    if let Some(levelstat_area) = levelstat_area {
+        render_map_levelstat(state, frame, levelstat_area, profile);
+    }
+    if let Some(demos_area) = demos_area {
+        render_map_demos(state, frame, demos_area, profile);
+    }
     render_commandline(
         state,
         frame,
@@ -249,6 +352,75 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
     .highlight_spacing(HighlightSpacing::Always);
     let mut list_state = ListState::default().with_selected(selected_idx);
     frame.render_stateful_widget(maps_list, maps_inner_area, &mut list_state);
+}
+
+fn render_map_levelstat(state: &State, frame: &mut Frame, area: Rect, profile: &Profile) {
+    let map = selected_map(state, profile);
+    let sessions = (map.as_ref()).map_or_else(Vec::new, |map| map_sessions(profile, map));
+    let shown = fitting_sessions(
+        &sessions,
+        area.height.saturating_sub(SECTION_CHROME) as usize,
+    );
+    let lines = (sessions[..shown].iter())
+        .flat_map(|s| levelstat_lines(&state.theme, s))
+        .collect();
+    let placeholder = match map {
+        Some(_) => "Map not completed yet",
+        None => SELECT_MAP,
+    };
+    render_map_list(
+        state,
+        frame,
+        area,
+        " Levelstat ",
+        sessions.len(),
+        lines,
+        placeholder,
+    );
+}
+
+fn render_map_demos(state: &State, frame: &mut Frame, area: Rect, profile: &Profile) {
+    let map = selected_map(state, profile);
+    let demos = (map.as_ref()).map_or_else(Vec::new, |map| map_demos(state, profile, map));
+    let lines = (demos.iter())
+        .map(|(path, is_external)| demo_line(&state.theme, path, *is_external))
+        .collect();
+    let placeholder = match map {
+        Some(_) => "No demos of this map",
+        None => SELECT_MAP,
+    };
+    render_map_list(
+        state,
+        frame,
+        area,
+        " Demos ",
+        demos.len(),
+        lines,
+        placeholder,
+    );
+}
+
+/// `total` counts entries, including those left out of `lines` for lack of room.
+fn render_map_list(
+    state: &State,
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    total: usize,
+    lines: Vec<Line>,
+    placeholder: &str,
+) {
+    let block = Block::bordered()
+        .border_style(state.theme.block_border)
+        .padding(Padding::uniform(1))
+        .title(title.set_style(state.theme.block_header))
+        .title(total_title(&state.theme, total));
+    let inner_area = block.inner(area);
+    frame.render_widget(block, area);
+    match total {
+        0 => frame.render_widget(placeholder.set_style(state.theme.placeholder), inner_area),
+        _ => frame.render_widget(List::new(lines), inner_area),
+    }
 }
 
 /// Totals of the selected map on the skill a warp would use, "-" for what isn't known.
@@ -339,7 +511,8 @@ pub fn handle_warp_screen_event(event: &Event, state: &mut State, terminal: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sourceport::Sourceport;
+    use crate::{demos::Demo, sourceport::Sourceport};
+    use chrono::prelude::*;
     use crossterm::event::{KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -393,6 +566,44 @@ mod tests {
         state.warp_map_pars.insert("MAP01".into(), 95);
         let screen = rendered(&state, 120, 40);
         for text in ["Map info", "Monsters: -", "Par time: 1:35"] {
+            assert!(screen.contains(text), "{text} missing in:\n{screen}");
+        }
+    }
+
+    #[test]
+    fn shows_levelstat_and_demos_of_the_selected_map() {
+        let mut state = warp_state();
+        let session = |hour, lines: &[&str]| LevelstatSession {
+            started_at: Local.with_ymd_and_hms(2026, 12, 18, hour, 0, 0).unwrap(),
+            lines: lines.iter().map(|l| l.to_string()).collect(),
+        };
+        let profile = &mut state.profiles[0];
+        profile.levelstats = vec![
+            session(12, &["MAP01 - 0:07.29", "MAP02 - 1:23.45"]),
+            session(11, &[]),
+            session(10, &["MAP02s - 2:34.56"]),
+        ];
+        profile.personal_demos = vec![Demo {
+            path: "/d/mine.lmp".into(),
+            recorded_at: Local::now(),
+        }];
+        profile.external_demos = vec!["/d/theirs.lmp".into(), "/d/other.lmp".into()];
+        profile.warp.input = "2".into();
+        for (path, map) in [("/d/mine.lmp", "MAP02"), ("/d/theirs.lmp", "MAP02")] {
+            (state.warp_demo_maps).insert(path.into(), [map.to_string()].into());
+        }
+        (state.warp_demo_maps).insert("/d/other.lmp".into(), ["MAP03".to_string()].into());
+
+        let screen = rendered(&state, 120, 50);
+        for text in ["1:23.45", "2:34.56", "mine", "theirs"] {
+            assert!(screen.contains(text), "{text} missing in:\n{screen}");
+        }
+        for text in ["0:07.29", "other", "┌ L:", "┌ D:"] {
+            assert!(!screen.contains(text), "{text} shown in:\n{screen}");
+        }
+        state.profiles[0].warp.input = "4".into();
+        let screen = rendered(&state, 120, 50);
+        for text in ["Map not completed yet", "No demos of this map"] {
             assert!(screen.contains(text), "{text} missing in:\n{screen}");
         }
     }
