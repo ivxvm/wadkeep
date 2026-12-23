@@ -13,9 +13,8 @@ use crate::{
     profile::{Launch, Profile, WrapperMode},
     screens::{
         iwad_picker::collect_profile_iwads,
-        main_screen::{
-            STATS_DATE_FORMAT, complevel_label, create_new_profile, launch_skill_label, tics_label,
-        },
+        main_screen::{STATS_DATE_FORMAT, create_new_profile},
+        profile_options::{complevel_label, launch_skill_label, tics_label},
         proton_picker::find_installed_proton_runners,
         sourceport_picker::collect_profile_sourceports,
     },

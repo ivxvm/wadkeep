@@ -7,6 +7,14 @@ use ratatui::{
     widgets::Paragraph,
 };
 
+/// Bottom hints while a value that Enter saves is being edited
+pub const TEXT_INPUT_HINTS: &[&[(&str, &str)]] = &[
+    &[("Left/Right, Home/End", "Move Cursor")],
+    &[("Ctrl+W", "Delete Word")],
+    &[("Enter", "Save")],
+    &[("Esc", "Cancel")],
+];
+
 pub enum TextInputAction {
     None,
     Submit,

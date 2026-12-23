@@ -1,4 +1,3 @@
-use arboard::Clipboard;
 use chrono::prelude::*;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
@@ -7,44 +6,40 @@ use ratatui::{
         Constraint::{Fill, Length},
         Layout, Margin, Rect,
     },
-    style::{Style, Styled, Stylize},
+    style::{Styled, Stylize},
     text::{Line, Span},
     widgets::{Block, List, ListState, Padding},
 };
-use std::{fs, path::Path, process::Command, time::Duration};
+use std::{fs, path::Path, time::Duration};
 use uuid::Uuid;
 
 use crate::{
     State,
-    complevel::complevel_name,
     components::confirmation::{Confirmation, render_confirmation},
     components::file_explorer::cd_to_path_or_home,
     components::hints::{border_hints, hint_spans, render_hints, split_off_hints},
-    components::text_input::{TextInput, TextInputAction},
+    components::text_input::{TEXT_INPUT_HINTS, TextInput, TextInputAction},
     helpers::{cycle, ellipsize_path, format_playtime, wrap_index_offset},
     launch::{Run, run_active_profile, run_active_profile_setup},
     levelstat::fitting_sessions,
-    profile::{
-        Launch, Profile, ProfileSorting, WrapperMode, extra_complevel, extra_skill, extra_tics,
-        sort_profiles,
-    },
+    profile::{Launch, Profile, ProfileSorting, sort_profiles},
     screens::Screen,
     screens::about_screen::open_about_screen,
+    screens::commandline::{
+        NEEDS_SOURCEPORT_AND_IWAD, commandline_input, commandline_prefix, copy_commandline,
+        edit_extra_args, handle_extra_args_key, render_commandline,
+    },
     screens::demo_manager::open_demo_manager,
     screens::iwad_picker::open_iwad_picker,
     screens::levelstat_screen::{levelstat_lines, open_levelstat_screen},
     screens::main_layout::{MainLayout, SECTION_CHROME, paginate_sections},
-    screens::proton_picker::open_proton_picker,
+    screens::profile_options::{handle_profile_option_key, render_profile_options},
     screens::sourceport_picker::open_sourceport_picker,
-    screens::warp_screen::{open_warp_screen, skill_label},
-    sourceport::Longtics,
+    screens::warp_screen::open_warp_screen,
     theme::{Theme, ThemeType},
     titles::{load_profile_files, refresh_profile, rename_profile},
-    warp::SKILLS,
 };
 
-/// In place of a commandline that can't be built
-pub const NEEDS_SOURCEPORT_AND_IWAD: &str = "Select sourceport and IWAD first";
 pub const STATS_DATE_FORMAT: &str = "%d %b %Y, %H:%M";
 
 pub fn render_main_screen(state: &State, frame: &mut Frame) {
@@ -371,101 +366,6 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     render_global_options(state, frame, main_layout.global_options_area);
 }
 
-/// Its hotkeys are handled by `handle_profile_option_key`. `is_warp` is as in `launch_skill`.
-pub fn render_profile_options(
-    state: &State,
-    frame: &mut Frame,
-    area: Rect,
-    profile: Option<&Profile>,
-    is_warp: bool,
-) {
-    let complevel_style = match profile {
-        Some(p) if !p.supports_complevel() => state.theme.placeholder,
-        Some(p) if p.usable_complevel().is_some() => state.theme.wrapper_on,
-        _ => state.theme.file_secondary,
-    };
-    let complevel = profile
-        .map_or("Auto".into(), complevel_label)
-        .set_style(complevel_style);
-    let skill_style = match profile.and_then(|p| p.skill) {
-        Some(_) => state.theme.wrapper_on,
-        None => state.theme.file_secondary,
-    };
-    let skill = profile
-        .map_or("Auto".into(), |p| launch_skill_label(p, is_warp))
-        .set_style(skill_style);
-    let tics_style = match profile {
-        Some(p) if p.longtics_choices().len() == 1 => state.theme.placeholder,
-        Some(p) if p.usable_longtics().is_some() => state.theme.wrapper_on,
-        _ => state.theme.file_secondary,
-    };
-    let tics = profile
-        .map_or("Auto".into(), tics_label)
-        .set_style(tics_style);
-    let profile_options_block = Block::bordered()
-        .border_style(state.theme.block_border)
-        .padding(Padding::uniform(1))
-        .title(Line::from(vec![
-            " Profile options ".set_style(state.theme.block_header),
-        ]));
-    frame.render_widget(&profile_options_block, area);
-    frame.render_widget(
-        List::new(vec![
-            Line::from(vec![
-                "Ctrl+L: ".fg(state.theme.hotkey_fg),
-                "Complevel: ".into(),
-                complevel,
-            ]),
-            Line::from(vec![
-                "Ctrl+S: ".fg(state.theme.hotkey_fg),
-                "Skill:     ".into(),
-                skill,
-            ]),
-            Line::from(vec![
-                "Ctrl+T: ".fg(state.theme.hotkey_fg),
-                "Tics:      ".into(),
-                tics,
-            ]),
-            Line::from(vec![
-                "Ctrl+U: ".fg(state.theme.hotkey_fg),
-                "Umu-Run:   ".into(),
-                profile
-                    .and_then(|p| p.umu_protonpath.as_ref())
-                    .and_then(|p| {
-                        Path::new(p)
-                            .file_name()
-                            .and_then(|s| s.to_str())
-                            .map(|s| s.to_string())
-                    })
-                    .map_or("No".set_style(state.theme.wrapper_off), |p| {
-                        p.set_style(state.theme.proton_version)
-                    }),
-            ]),
-            Line::from(vec![
-                "Ctrl+P: ".fg(state.theme.hotkey_fg),
-                "Prime-Run: ".into(),
-                profile
-                    .and_then(|p| {
-                        p.primerun_mode
-                            .map(|m| m.to_string().set_style(state.theme.wrapper_on))
-                    })
-                    .unwrap_or("No".set_style(state.theme.wrapper_off)),
-            ]),
-            Line::from(vec![
-                "Ctrl+H: ".fg(state.theme.hotkey_fg),
-                "Mangohud:  ".into(),
-                profile
-                    .and_then(|p| {
-                        p.mangohud_mode
-                            .map(|m| m.to_string().set_style(state.theme.wrapper_on))
-                    })
-                    .unwrap_or("No".set_style(state.theme.wrapper_off)),
-            ]),
-        ]),
-        profile_options_block.inner(area),
-    );
-}
-
 /// Its hotkeys are handled by `handle_global_option_key`.
 fn render_global_options(state: &State, frame: &mut Frame, area: Rect) {
     let global_options_block = Block::bordered()
@@ -537,134 +437,6 @@ fn render_global_options(state: &State, frame: &mut Frame, area: Rect) {
     };
     frame.render_widget(List::new(lines), global_options_inner_area);
 }
-
-/// The commandline to show before the extra args, "..." if `collapsed`.
-pub fn commandline_prefix<'a>(
-    theme: &Theme,
-    base: Option<&'a str>,
-    placeholder: &'a str,
-    collapsed: bool,
-) -> [(&'a str, Style); 1] {
-    [match base {
-        Some(_) if collapsed => ("...", theme.commandline_preview),
-        Some(base) => (base, theme.commandline_preview),
-        None => (placeholder, theme.placeholder),
-    }]
-}
-
-/// The extra args being edited, else the saved ones.
-pub fn commandline_input(state: &State, profile: Option<&Profile>) -> TextInput {
-    state.extra_args_input.clone().unwrap_or_else(|| {
-        TextInput::new(
-            profile
-                .and_then(|p| p.extra_args.as_deref())
-                .unwrap_or_default(),
-        )
-    })
-}
-
-/// `is_editing` is whether any text input has focus, not only the extra args.
-pub fn render_commandline(
-    state: &State,
-    frame: &mut Frame,
-    area: Rect,
-    prefix: &[(&str, Style)],
-    input: &TextInput,
-    is_editing: bool,
-) {
-    let commandline_hints: &[(&str, &str)] = if is_editing {
-        &[]
-    } else {
-        &[("E", "Extra"), ("C", "Copy")]
-    };
-    let copied_status = state.just_copied_commandline.then(|| {
-        let span = " Copied! "
-            .set_style(state.theme.option_primary)
-            .bg(state.theme.hint_bg);
-        ("C", span)
-    });
-    let commandline_block = Block::bordered()
-        .border_style(state.theme.block_border)
-        .padding(Padding::uniform(1))
-        .title(Line::from(vec![
-            " Commandline ".set_style(state.theme.block_header),
-        ]))
-        .title_bottom(border_hints(
-            &state.theme,
-            commandline_hints,
-            copied_status,
-            area.width,
-        ));
-    let commandline_inner_area = commandline_block.inner(area);
-    frame.render_widget(commandline_block, area);
-    input.render(
-        frame,
-        commandline_inner_area,
-        prefix,
-        state.theme.option_primary,
-        state.extra_args_input.is_some(),
-    );
-}
-
-/// What a launch passes: "Boom", "Auto (Boom)" if chosen automatically, just "Auto" if
-/// nothing is passed, or the extra args' own argument.
-pub fn complevel_label(profile: &Profile) -> String {
-    if let Some(arg) = extra_complevel(&profile.extra_args_list()) {
-        return format!("{arg} (extra args)");
-    }
-    if !profile.supports_complevel() {
-        return "Not supported".to_string();
-    }
-    let passed = profile
-        .launch_complevel(profile.recording)
-        .map(complevel_name);
-    match (passed, profile.usable_complevel()) {
-        (Some(name), Some(_)) => name.to_string(),
-        (Some(name), None) => format!("Auto ({name})"),
-        (None, _) => "Auto".to_string(),
-    }
-}
-
-/// Like `complevel_label`: "4: Ultra-Violence", "Auto (4: Ultra-Violence)" or "Auto".
-pub fn launch_skill_label(profile: &Profile, is_warp: bool) -> String {
-    if let Some(arg) = extra_skill(&profile.extra_args_list()) {
-        return format!("{arg} (extra args)");
-    }
-    let passed =
-        (profile.launch_skill(profile.recording, is_warp)).map(|s| skill_label(profile, s));
-    match (passed, profile.skill) {
-        (Some(label), Some(_)) => label,
-        (Some(label), None) => format!("Auto ({label})"),
-        (None, _) => "Auto".to_string(),
-    }
-}
-
-/// Like `complevel_label`: "Long", "Short", "Auto (Long)" or "Auto"; "Long only" if it's fixed.
-pub fn tics_label(profile: &Profile) -> String {
-    if let Some(arg) = extra_tics(&profile.extra_args_list()) {
-        return format!("{arg} (extra args)");
-    }
-    let label = match profile.usable_longtics() {
-        Some(true) => "Long",
-        Some(false) => "Short",
-        None if profile.longtics_choices().len() == 1 => match profile.longtics_support() {
-            Longtics::Always => "Long only",
-            _ => "Not supported",
-        },
-        None if !profile.recording => "Auto",
-        None if profile.records_longtics() => "Auto (Long)",
-        None => "Auto (Short)",
-    };
-    label.to_string()
-}
-
-/// Bottom hints while a value that Enter saves is being edited
-pub const TEXT_INPUT_HINTS: &[&[(&str, &str)]] = &[
-    &[("Left/Right, Home/End", "Move Cursor")],
-    &[("Ctrl+W", "Delete Word")],
-    &[("Enter", "Save")],
-    &[("Esc", "Cancel")],
-];
 
 /// Bottom hints, none during a confirmation, which takes their place.
 fn main_hints(state: &State, page_count: usize) -> Vec<Vec<(&'static str, &'static str)>> {
@@ -1031,42 +803,6 @@ pub fn handle_main_screen_event(
     }
 }
 
-/// Changes a profile option by its hotkey, `false` if `key` isn't one.
-pub fn handle_profile_option_key(key: &KeyEvent, state: &mut State) -> bool {
-    if !key.modifiers.contains(KeyModifiers::CONTROL) {
-        return false;
-    }
-    let Some(profile) = state.profiles.get_mut(state.active_profile_idx) else {
-        return false;
-    };
-    match key.code {
-        KeyCode::Char('l') => {
-            if profile.supports_complevel() {
-                profile.complevel = cycle(&profile.complevel_choices(), profile.complevel);
-            }
-        }
-        KeyCode::Char('s') => {
-            let skills: Vec<_> = std::iter::once(None).chain(SKILLS.map(Some)).collect();
-            profile.skill = cycle(&skills, profile.skill);
-        }
-        KeyCode::Char('t') => {
-            let choices = profile.longtics_choices();
-            if choices.len() > 1 {
-                profile.longtics = cycle(&choices, profile.usable_longtics());
-            }
-        }
-        KeyCode::Char('u') => open_proton_picker(state),
-        KeyCode::Char('p') => {
-            profile.primerun_mode = cycle(&WrapperMode::ALL, profile.primerun_mode);
-        }
-        KeyCode::Char('h') /* Ctrl+M is Enter in many terminals */ => {
-            profile.mangohud_mode = cycle(&WrapperMode::ALL, profile.mangohud_mode);
-        }
-        _ => return false,
-    }
-    true
-}
-
 /// Changes a global option by its hotkey, which is with Alt.
 fn handle_global_option_key(key: &KeyEvent, state: &mut State) {
     match key.code {
@@ -1094,39 +830,6 @@ fn open_folder_browser(state: &mut State, browser: Screen, folder: String) {
         Some(folder),
     );
     state.active_screen = browser;
-}
-
-pub fn edit_extra_args(state: &mut State) {
-    if let Some(profile) = state.profiles.get(state.active_profile_idx) {
-        let extra_args = profile.extra_args.clone().unwrap_or_default();
-        state.extra_args_input = Some(TextInput::new(extra_args));
-    }
-}
-
-/// Handles a key while the extra args are being edited.
-pub fn handle_extra_args_key(key: &KeyEvent, state: &mut State) {
-    let Some(input) = state.extra_args_input.as_mut() else {
-        return;
-    };
-    match input.handle_key(key) {
-        TextInputAction::Submit => {
-            if let Some(profile) = state.profiles.get_mut(state.active_profile_idx) {
-                profile.set_extra_args(input.value());
-            }
-            state.extra_args_input = None;
-        }
-        TextInputAction::Cancel => state.extra_args_input = None,
-        TextInputAction::None => {}
-    }
-}
-
-pub fn copy_commandline(state: &mut State, cmd: &Command) {
-    state.just_copied_commandline = true;
-    state
-        .clipboard
-        .get_or_insert_with(|| Clipboard::new().unwrap())
-        .set_text(format!("{cmd:?}"))
-        .unwrap();
 }
 
 /// The filter in effect: the one being typed, else the applied one.
@@ -1232,6 +935,7 @@ fn profile_details(profile: &Profile) -> [String; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screens::profile_options::{complevel_label, launch_skill_label, tics_label};
     use crate::{complevel::Complevel, sourceport::Sourceport};
     use ratatui::{Terminal, backend::TestBackend};
 
