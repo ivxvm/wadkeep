@@ -14,7 +14,7 @@ pub mod warp_screen;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 pub enum Screen {
     #[default]
     Main,

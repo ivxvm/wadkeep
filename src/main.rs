@@ -66,8 +66,6 @@ struct State {
     #[serde(skip)]
     active_screen: Screen,
     #[serde(skip)]
-    proton_picker_back_screen: Screen,
-    #[serde(skip)]
     active_file_manager_screen: FileManagerScreen,
     #[serde(skip)]
     active_demo_manager_screen: DemoManagerScreen,

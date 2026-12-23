@@ -666,9 +666,9 @@ fn print_profile_info(profile: &Profile) {
         None => "No".into(),
     };
     print_values(&[
-        ("complevel", complevel_label(profile)),
+        ("complevel", complevel_label(profile, false)),
         ("skill", launch_skill_label(profile, false)),
-        ("tics", tics_label(profile)),
+        ("tics", tics_label(profile, false)),
         ("umu-run", proton),
         ("prime-run", wrapper_mode(profile.primerun_mode)),
         ("mangohud", wrapper_mode(profile.mangohud_mode)),

@@ -706,7 +706,7 @@ pub fn handle_main_screen_event(
                     KeyCode::Char('l' | 's' | 't' | 'u' | 'p' | 'h')
                         if is_ctrl && has_active_profile =>
                     {
-                        handle_profile_option_key(k, state);
+                        handle_profile_option_key(k, state, false);
                     }
                     KeyCode::Char('c' | 'o' | 's' | 'd') if is_alt => {
                         handle_global_option_key(k, state);
@@ -1079,16 +1079,19 @@ mod tests {
         );
         assert!(screen.contains("Auto (4: Ultra-Violence)"), "{screen}");
         state.profiles[0].wad_complevel = Some(Complevel::Boom);
-        assert_eq!(complevel_label(&state.profiles[0]), "Auto (Boom)");
-        assert_eq!(tics_label(&state.profiles[0]), "Auto (Short)");
+        assert_eq!(complevel_label(&state.profiles[0], false), "Auto (Boom)");
+        assert_eq!(tics_label(&state.profiles[0], false), "Auto (Short)");
         state.profiles[0].longtics = Some(true); // Not allowed by Boom
-        assert_eq!(tics_label(&state.profiles[0]), "Auto (Short)");
+        assert_eq!(tics_label(&state.profiles[0], false), "Auto (Short)");
         state.profiles[0].longtics = Some(false);
-        assert_eq!(tics_label(&state.profiles[0]), "Short");
+        assert_eq!(tics_label(&state.profiles[0], false), "Short");
         state.profiles[0].longtics = None;
 
         state.profiles[0].set_extra_args("-cl 11 -uv");
-        assert_eq!(complevel_label(&state.profiles[0]), "-cl 11 (extra args)");
+        assert_eq!(
+            complevel_label(&state.profiles[0], false),
+            "-cl 11 (extra args)"
+        );
         assert_eq!(
             launch_skill_label(&state.profiles[0], false),
             "-uv (extra args)"

@@ -5,7 +5,7 @@ use ratatui::layout::{
 
 pub const SECTION_CHROME: u16 = 4; // Borders + padding
 const GLOBAL_OPTIONS_HEIGHT: u16 = 4 + SECTION_CHROME;
-pub const PROFILE_OPTIONS_HEIGHT: u16 = 6 + SECTION_CHROME;
+const PROFILE_OPTIONS_HEIGHT: u16 = 6 + SECTION_CHROME;
 const DEMOS_HEIGHT: u16 = 3 + SECTION_CHROME;
 const STATS_HEIGHT: u16 = 5 + SECTION_CHROME;
 // One content line; with less room a shrinkable section is hidden

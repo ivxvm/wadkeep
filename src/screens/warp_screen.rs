@@ -25,12 +25,14 @@ use crate::{
         NEEDS_SOURCEPORT_AND_IWAD, commandline_input, commandline_prefix, copy_commandline,
         edit_extra_args, handle_extra_args_key, render_commandline,
     },
-    screens::main_layout::{PROFILE_OPTIONS_HEIGHT, SECTION_CHROME, SHRUNK_MIN_HEIGHT},
+    screens::main_layout::{SECTION_CHROME, SHRUNK_MIN_HEIGHT},
     screens::profile_options::{handle_profile_option_key, render_profile_options},
 };
 
+const SELECT_MAP: &str = "Select a map first";
 const MAP_HEIGHT: u16 = 1 + SECTION_CHROME;
 const MAP_INFO_HEIGHT: u16 = 4 + SECTION_CHROME;
+const OPTIONS_HEIGHT: u16 = 3 + SECTION_CHROME;
 
 /// Reads the maps and what is shown about them once, as the screen opens.
 pub fn open_warp_screen(state: &mut State) {
@@ -81,17 +83,17 @@ fn warp_cmd(state: &State, profile: &Profile, include_extra: bool) -> Option<Com
 struct WarpLayout {
     map_area: Rect,
     maps_area: Rect,
-    /// Empty, like `profile_options_area`, without room for it
+    /// Empty, like `options_area`, without room for it
     map_info_area: Rect,
     commandline_area: Rect,
-    profile_options_area: Rect,
+    options_area: Rect,
     /// Base commandline is shown as "..." so that extra args fit
     commandline_collapsed: bool,
 }
 
-/// Map field across the top, maps below it on the left; map info, commandline and profile options
+/// Map field across the top, maps below it on the left; map info, commandline and options
 /// stacked on the right, the commandline taking the spare height. For lack of room the base
-/// commandline collapses first, then map info is hidden, then profile options shrink and hide.
+/// commandline collapses first, then map info is hidden, then options shrink and hide.
 /// `commandline_height` is as in `MainLayout::build`.
 fn warp_layout(area: Rect, commandline_height: impl Fn(u16, bool) -> u16) -> WarpLayout {
     let [map_area, below_map] = Layout::vertical([Length(MAP_HEIGHT), Fill(1)]).areas(area);
@@ -99,27 +101,23 @@ fn warp_layout(area: Rect, commandline_height: impl Fn(u16, bool) -> u16) -> War
     let full_height = commandline_height(details_area.width, false);
     let collapsed_height = commandline_height(details_area.width, true);
     let room = details_area.height;
-    let map_info_height = match collapsed_height + PROFILE_OPTIONS_HEIGHT + MAP_INFO_HEIGHT <= room
-    {
+    let map_info_height = match collapsed_height + OPTIONS_HEIGHT + MAP_INFO_HEIGHT <= room {
         true => MAP_INFO_HEIGHT,
         false => 0,
     };
-    let profile_options_height = match room.saturating_sub(map_info_height + collapsed_height) {
-        h if h >= SHRUNK_MIN_HEIGHT => h.min(PROFILE_OPTIONS_HEIGHT),
+    let options_height = match room.saturating_sub(map_info_height + collapsed_height) {
+        h if h >= SHRUNK_MIN_HEIGHT => h.min(OPTIONS_HEIGHT),
         _ => 0,
     };
-    let [map_info_area, commandline_area, profile_options_area] = Layout::vertical([
-        Length(map_info_height),
-        Fill(1),
-        Length(profile_options_height),
-    ])
-    .areas(details_area);
+    let [map_info_area, commandline_area, options_area] =
+        Layout::vertical([Length(map_info_height), Fill(1), Length(options_height)])
+            .areas(details_area);
     WarpLayout {
         map_area,
         maps_area,
         map_info_area,
         commandline_area,
-        profile_options_area,
+        options_area,
         commandline_collapsed: full_height > commandline_area.height,
     }
 }
@@ -141,7 +139,7 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
 
     let base_commandline = warp_cmd(state, profile, false).map(|c| format!("{c:?}"));
     let placeholder = match profile.sourceport.is_some() && profile.iwad.is_some() {
-        true => "Select a map first",
+        true => SELECT_MAP,
         false => NEEDS_SOURCEPORT_AND_IWAD,
     };
     let prefix = |collapsed| {
@@ -158,7 +156,7 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
         maps_area,
         map_info_area,
         commandline_area,
-        profile_options_area,
+        options_area,
         commandline_collapsed,
     } = warp_layout(main_area, |width, collapsed| {
         let inner_width = width.saturating_sub(SECTION_CHROME);
@@ -173,7 +171,7 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
         &commandline_input,
         is_editing,
     );
-    render_profile_options(state, frame, profile_options_area, Some(profile), true);
+    render_profile_options(state, frame, options_area, Some(profile), true);
 
     let input = &profile.warp.input;
     let placeholder_line = {
@@ -295,7 +293,7 @@ pub fn handle_warp_screen_event(event: &Event, state: &mut State, terminal: &mut
         handle_extra_args_key(k, state);
         return;
     }
-    if handle_profile_option_key(k, state) {
+    if handle_profile_option_key(k, state, true) {
         return;
     }
     let Some(profile) = state.profiles.get_mut(state.active_profile_idx) else {
@@ -365,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn shows_commandline_of_the_selected_map_and_profile_options() {
+    fn shows_commandline_of_the_selected_map_and_warp_options() {
         let mut state = warp_state();
         state.profiles[0].warp.input = "7".into();
         state.profiles[0].set_extra_args("-nomusic");
@@ -377,7 +375,7 @@ mod tests {
             "C: Copy",
             "Ctrl+L: Complevel:",
             "Skill:     Auto (4: Ultra-Violence)",
-            "Ctrl+H: Mangohud:",
+            "Ctrl+T: Tics:",
         ] {
             assert!(screen.contains(text), "{text} missing in:\n{screen}");
         }
@@ -400,9 +398,9 @@ mod tests {
     }
 
     #[test]
-    fn profile_options_fit_a_small_terminal() {
+    fn warp_options_fit_a_small_terminal() {
         let screen = rendered(&warp_state(), 80, 24);
-        for text in ["> MAP01", "Ctrl+L", "Ctrl+H", "E: Extra"] {
+        for text in ["> MAP01", "Ctrl+L", "Ctrl+T", "E: Extra"] {
             assert!(screen.contains(text), "{text} missing in:\n{screen}");
         }
     }
@@ -421,15 +419,16 @@ mod tests {
     }
 
     #[test]
-    fn profile_option_keys_work_and_proton_picker_returns_here() {
+    fn warp_options_are_separate_and_only_shown_ones_have_hotkeys() {
         let mut state = warp_state();
         let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-        assert!(handle_profile_option_key(&ctrl('s'), &mut state));
-        assert_eq!(state.profiles[0].skill, Some(1));
-        assert!(handle_profile_option_key(&ctrl('u'), &mut state));
-        assert!(matches!(state.active_screen, Screen::ProtonPicker));
-        let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        crate::screens::proton_picker::handle_proton_picker_event(&esc, &mut state);
+        assert!(handle_profile_option_key(&ctrl('s'), &mut state, true));
+        assert_eq!(state.profiles[0].warp.skill, Some(1));
+        assert_eq!(state.profiles[0].skill, None);
+        for key in ['u', 'p', 'h'] {
+            assert!(!handle_profile_option_key(&ctrl(key), &mut state, true));
+        }
         assert!(matches!(state.active_screen, Screen::Warp));
+        assert!(!rendered(&state, 120, 40).contains("Ctrl+U"));
     }
 }

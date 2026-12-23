@@ -3,6 +3,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::LazyLock};
 
+use crate::complevel::Complevel;
+
 static MAP_LUMP_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(MAP\d\d|E\dM\d)$").unwrap());
 static EPISODE_MAP_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^E(\d)M(\d)$").unwrap());
@@ -17,6 +19,11 @@ pub const MAX_INPUT_LEN: usize = 2;
 #[serde(default)]
 pub struct WarpOptions {
     pub input: String,
+    /// Warps have their own of these, separate from the profile's
+    pub complevel: Option<Complevel>,
+    /// `None` is `DEFAULT_SKILL`
+    pub skill: Option<u8>,
+    pub longtics: Option<bool>,
 }
 
 impl WarpOptions {
@@ -124,6 +131,7 @@ mod tests {
     fn options(input: &str) -> WarpOptions {
         WarpOptions {
             input: input.into(),
+            ..Default::default()
         }
     }
 

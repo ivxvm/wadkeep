@@ -41,6 +41,14 @@ impl ToString for WrapperMode {
     }
 }
 
+/// Options a warp has its own set of. Methods that take `is_warp` use the set it selects.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayOptions {
+    pub complevel: Option<Complevel>,
+    pub skill: Option<u8>,
+    pub longtics: Option<bool>,
+}
+
 /// What a run of the profile does besides playing it.
 #[derive(Clone, Copy)]
 pub enum Launch<'a> {
@@ -76,7 +84,7 @@ pub struct Profile {
     pub last_session_playtime: Duration,
     /// `None` leaves it to the port, or to `wad_complevel` when recording
     pub complevel: Option<Complevel>,
-    /// `None` leaves it to the port, or is `DEFAULT_SKILL` for a warp or when recording needs one
+    /// `None` leaves it to the port, or is `DEFAULT_SKILL` when recording needs one
     pub skill: Option<u8>,
     /// Turning precision: `true` is long tics, `false` is short ones, also when not recording.
     /// `None` records with long ones if that doesn't change the demo format.
@@ -191,7 +199,7 @@ impl Profile {
         match launch {
             Launch::Play { record, warp } => {
                 let records = record && sourceport.supports_demos();
-                if let Some(complevel) = self.launch_complevel(record)
+                if let Some(complevel) = self.launch_complevel(record, warp.is_some())
                     && extra_complevel(&extra_args).is_none()
                 {
                     argv.extend(["-complevel".into(), complevel_arg(complevel, iwad).into()]);
@@ -207,7 +215,7 @@ impl Profile {
                 if sourceport.supports_levelstat() && !has_extra_arg("-levelstat") {
                     argv.push("-levelstat".into());
                 }
-                if let Some(arg) = self.tics_arg(records)
+                if let Some(arg) = self.tics_arg(records, warp.is_some())
                     && extra_tics(&extra_args).is_none()
                 {
                     argv.push(arg.into());
@@ -297,12 +305,47 @@ impl Profile {
         (self.sourceport.as_ref()).is_some_and(Sourceport::records_only_with_complevel_and_skill)
     }
 
+    pub fn play_options(&self, is_warp: bool) -> PlayOptions {
+        match is_warp {
+            true => PlayOptions {
+                complevel: self.warp.complevel,
+                skill: self.warp.skill,
+                longtics: self.warp.longtics,
+            },
+            false => PlayOptions {
+                complevel: self.complevel,
+                skill: self.skill,
+                longtics: self.longtics,
+            },
+        }
+    }
+
+    pub fn set_play_options(&mut self, is_warp: bool, options: PlayOptions) {
+        let PlayOptions {
+            complevel,
+            skill,
+            longtics,
+        } = options;
+        match is_warp {
+            true => {
+                self.warp.complevel = complevel;
+                self.warp.skill = skill;
+                self.warp.longtics = longtics;
+            }
+            false => {
+                self.complevel = complevel;
+                self.skill = skill;
+                self.longtics = longtics;
+            }
+        }
+    }
+
     /// The complevel to launch with, `None` if it's left to the port. Extra args may override it.
-    pub fn launch_complevel(&self, record: bool) -> Option<Complevel> {
+    pub fn launch_complevel(&self, record: bool, is_warp: bool) -> Option<Complevel> {
         if !self.supports_complevel() {
             return None;
         }
-        self.usable_complevel().or_else(|| {
+        self.usable_complevel(is_warp).or_else(|| {
             // MBF21 is these ports' own default outside recording
             (record && self.recording_needs_complevel_and_skill())
                 .then(|| self.wad_complevel.unwrap_or(Complevel::Mbf21))
@@ -318,12 +361,13 @@ impl Profile {
     }
 
     /// The chosen `complevel`, unless it was chosen for a sourceport that knows more of them.
-    pub fn usable_complevel(&self) -> Option<Complevel> {
-        (self.complevel).filter(|&c| self.complevel_choices().contains(&Some(c)))
+    pub fn usable_complevel(&self, is_warp: bool) -> Option<Complevel> {
+        (self.play_options(is_warp).complevel)
+            .filter(|&c| self.complevel_choices().contains(&Some(c)))
     }
 
     /// What `-longtics` would do in a recording of the profile.
-    pub fn longtics_support(&self) -> Longtics {
+    pub fn longtics_support(&self, is_warp: bool) -> Longtics {
         let Some(sourceport) = self.sourceport.as_ref().filter(|s| s.supports_demos()) else {
             return Longtics::Unsupported;
         };
@@ -332,14 +376,14 @@ impl Profile {
             Some(arg) if self.supports_complevel() => {
                 arg.split_whitespace().nth(1).and_then(complevel_from_arg)
             }
-            _ => self.launch_complevel(true),
+            _ => self.launch_complevel(true, is_warp),
         };
         sourceport.longtics(complevel, extra_args.iter().any(|a| a == "-vanilla"))
     }
 
     /// Choices for `longtics` that the sourceport and complevel allow, only `None` if it's fixed.
-    pub fn longtics_choices(&self) -> Vec<Option<bool>> {
-        let support = self.longtics_support();
+    pub fn longtics_choices(&self, is_warp: bool) -> Vec<Option<bool>> {
+        let support = self.longtics_support(is_warp);
         let has_short = self.supports_shorttics() || matches!(support, Longtics::Optional { .. });
         // Long ones can't be told from `None` if short ones aren't available
         let has_long = has_short && support != Longtics::Unsupported;
@@ -350,8 +394,9 @@ impl Profile {
     }
 
     /// The chosen `longtics`, unless the sourceport or complevel doesn't allow it.
-    pub fn usable_longtics(&self) -> Option<bool> {
-        (self.longtics).filter(|&l| self.longtics_choices().contains(&Some(l)))
+    pub fn usable_longtics(&self, is_warp: bool) -> Option<bool> {
+        (self.play_options(is_warp).longtics)
+            .filter(|&l| self.longtics_choices(is_warp).contains(&Some(l)))
     }
 
     fn supports_shorttics(&self) -> bool {
@@ -359,24 +404,24 @@ impl Profile {
     }
 
     /// Whether a recording has long tics. Extra args may override it.
-    pub fn records_longtics(&self) -> bool {
-        match self.longtics_support() {
+    pub fn records_longtics(&self, is_warp: bool) -> bool {
+        match self.longtics_support(is_warp) {
             Longtics::Optional { extends_format } => {
-                self.usable_longtics().unwrap_or(!extends_format)
+                self.usable_longtics(is_warp).unwrap_or(!extends_format)
             }
-            Longtics::Always => self.usable_longtics().unwrap_or(true),
+            Longtics::Always => self.usable_longtics(is_warp).unwrap_or(true),
             Longtics::Unsupported => false,
         }
     }
 
     /// At most one of the arguments, as ports disagree on which wins if given both.
-    fn tics_arg(&self, records: bool) -> Option<&'static str> {
-        let is_optional = matches!(self.longtics_support(), Longtics::Optional { .. });
-        if self.usable_longtics() == Some(false) {
+    fn tics_arg(&self, records: bool, is_warp: bool) -> Option<&'static str> {
+        let is_optional = matches!(self.longtics_support(is_warp), Longtics::Optional { .. });
+        if self.usable_longtics(is_warp) == Some(false) {
             self.supports_shorttics().then_some("-shorttics")
         } else {
             // Turning is already precise when not recording
-            (records && is_optional && self.records_longtics()).then_some("-longtics")
+            (records && is_optional && self.records_longtics(is_warp)).then_some("-longtics")
         }
     }
 
@@ -384,7 +429,7 @@ impl Profile {
     /// it always gets one.
     pub fn launch_skill(&self, record: bool, is_warp: bool) -> Option<u8> {
         let needs_skill = is_warp || (record && self.recording_needs_complevel_and_skill());
-        self.skill.or(needs_skill.then_some(DEFAULT_SKILL))
+        (self.play_options(is_warp).skill).or(needs_skill.then_some(DEFAULT_SKILL))
     }
 
     /// The skill a warp plays on, from extra args if they set it.
@@ -665,8 +710,13 @@ mod tests {
             "-complevel 9 -warp 7 -skill 4 -record demo"
         );
         assert_eq!(args(&profile, false, warp), "-warp 7 -skill 4");
-        profile.skill = Some(3);
+        profile.warp.skill = Some(3);
         assert_eq!(args(&profile, false, warp), "-warp 7 -skill 3");
+        assert_eq!(args(&profile, false, None), "");
+        profile.complevel = Some(Complevel::Vanilla);
+        profile.longtics = Some(false);
+        assert_eq!(args(&profile, false, warp), "-warp 7 -skill 3");
+        (profile.complevel, profile.longtics) = (None, None);
         profile.set_extra_args("-skill 5");
         assert_eq!(args(&profile, false, warp), "-warp 7 -skill 5");
         assert_eq!(profile.warp_skill(), 5);
@@ -709,7 +759,10 @@ mod tests {
             profile.sourceport = Some(Sourceport::Executable(format!("/usr/bin/{port}")));
             profile.complevel = complevel;
             profile.set_extra_args(extra_args);
-            (profile.longtics_support(), profile.records_longtics())
+            (
+                profile.longtics_support(false),
+                profile.records_longtics(false),
+            )
         };
         let same_format = Longtics::Optional {
             extends_format: false,
@@ -745,11 +798,11 @@ mod tests {
 
         profile.longtics = Some(true);
         profile.sourceport = Some(Sourceport::Executable("/usr/bin/crispy-doom".into()));
-        assert!(profile.records_longtics());
+        assert!(profile.records_longtics(false));
         profile.sourceport = Some(Sourceport::Executable("/usr/bin/dsda-doom".into()));
         profile.iwad = Some("/g/heretic.wad".into());
-        assert_eq!(profile.longtics_support(), Longtics::Unsupported);
-        assert!(!profile.records_longtics());
+        assert_eq!(profile.longtics_support(false), Longtics::Unsupported);
+        assert!(!profile.records_longtics(false));
     }
 
     #[test]
@@ -777,11 +830,18 @@ mod tests {
                 complevel,
                 ..Default::default()
             };
-            assert_eq!(profile.longtics_choices(), choices, "{port} {complevel:?}");
+            assert_eq!(
+                profile.longtics_choices(false),
+                choices,
+                "{port} {complevel:?}"
+            );
             let playing = [None, None, recording[2]];
             for (i, longtics) in ALL.iter().enumerate() {
                 profile.longtics = *longtics;
-                let args = [profile.tics_arg(true), profile.tics_arg(false)];
+                let args = [
+                    profile.tics_arg(true, false),
+                    profile.tics_arg(false, false),
+                ];
                 let expected = [recording[i], playing[i]];
                 assert_eq!(args, expected, "{port} {complevel:?} {longtics:?}");
             }

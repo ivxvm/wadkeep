@@ -52,7 +52,6 @@ impl ProtonRunner {
     }
 }
 
-/// Goes back to the current screen when closed.
 pub fn open_proton_picker(state: &mut State) {
     let Some(profile) = state.profiles.get(state.active_profile_idx) else {
         return;
@@ -62,7 +61,6 @@ pub fn open_proton_picker(state: &mut State) {
     state.active_proton_idx = (state.proton_runners.iter())
         .position(|r| Some(r.path.as_path()) == protonpath)
         .unwrap_or(0);
-    state.proton_picker_back_screen = state.active_screen;
     state.active_screen = Screen::ProtonPicker;
 }
 
@@ -124,7 +122,7 @@ pub fn handle_proton_picker_event(event: &Event, mut state: &mut State) {
     match event {
         Event::Key(k) if k.kind == KeyEventKind::Press => match k.code {
             KeyCode::Char('q') | KeyCode::Esc => {
-                state.active_screen = state.proton_picker_back_screen;
+                state.active_screen = Screen::Main;
             }
             KeyCode::Enter => {
                 if state.active_proton_idx == state.proton_runners.len() {
@@ -138,7 +136,7 @@ pub fn handle_proton_picker_event(event: &Event, mut state: &mut State) {
                             .to_string(),
                     );
                 }
-                state.active_screen = state.proton_picker_back_screen;
+                state.active_screen = Screen::Main;
             }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
                 handle_proton_picker_nav(&mut state, -1)
