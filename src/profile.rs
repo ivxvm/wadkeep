@@ -84,7 +84,8 @@ pub struct Profile {
     /// `None` leaves it to the port, or is `DEFAULT_SKILL` when recording needs one.
     /// The warp screen has its own.
     pub skill: Option<u8>,
-    /// Passes `-longtics` when recording; `None` does so if it doesn't change the demo format
+    /// Turning precision: `true` is long tics, `false` is short ones, also when not recording.
+    /// `None` records with long ones if that doesn't change the demo format.
     pub longtics: Option<bool>,
     pub mangohud_mode: Option<WrapperMode>,
     pub primerun_mode: Option<WrapperMode>,
@@ -211,8 +212,10 @@ impl Profile {
                 if sourceport.supports_levelstat() && !has_extra_arg("-levelstat") {
                     argv.push("-levelstat".into());
                 }
-                if records && self.launch_longtics() && extra_longtics(&extra_args).is_none() {
-                    argv.push("-longtics".into());
+                if let Some(arg) = self.tics_arg(records)
+                    && extra_tics(&extra_args).is_none()
+                {
+                    argv.push(arg.into());
                 }
                 if records && !has_extra_arg("-record") {
                     argv.extend(["-record".into(), RECORD_NAME.into()]);
@@ -339,11 +342,46 @@ impl Profile {
         sourceport.longtics(complevel, extra_args.iter().any(|a| a == "-vanilla"))
     }
 
-    /// Whether to record with `-longtics`. Extra args may override it.
-    pub fn launch_longtics(&self) -> bool {
+    /// Choices for `longtics` that the sourceport and complevel allow, only `None` if it's fixed.
+    pub fn longtics_choices(&self) -> Vec<Option<bool>> {
+        let support = self.longtics_support();
+        let has_short = self.supports_shorttics() || matches!(support, Longtics::Optional { .. });
+        // Long ones can't be told from `None` if short ones aren't available
+        let has_long = has_short && support != Longtics::Unsupported;
+        std::iter::once(None)
+            .chain(has_long.then_some(Some(true)))
+            .chain(has_short.then_some(Some(false)))
+            .collect()
+    }
+
+    /// The chosen `longtics`, unless the sourceport or complevel doesn't allow it.
+    pub fn usable_longtics(&self) -> Option<bool> {
+        (self.longtics).filter(|&l| self.longtics_choices().contains(&Some(l)))
+    }
+
+    fn supports_shorttics(&self) -> bool {
+        (self.sourceport.as_ref()).is_some_and(Sourceport::supports_shorttics)
+    }
+
+    /// Whether a recording has long tics. Extra args may override it.
+    pub fn records_longtics(&self) -> bool {
         match self.longtics_support() {
-            Longtics::Optional { extends_format } => self.longtics.unwrap_or(!extends_format),
-            Longtics::Always | Longtics::Unsupported => false,
+            Longtics::Optional { extends_format } => {
+                self.usable_longtics().unwrap_or(!extends_format)
+            }
+            Longtics::Always => self.usable_longtics().unwrap_or(true),
+            Longtics::Unsupported => false,
+        }
+    }
+
+    /// At most one of the arguments, as ports disagree on which wins if given both.
+    fn tics_arg(&self, records: bool) -> Option<&'static str> {
+        let is_optional = matches!(self.longtics_support(), Longtics::Optional { .. });
+        if self.usable_longtics() == Some(false) {
+            self.supports_shorttics().then_some("-shorttics")
+        } else {
+            // Turning is already precise when not recording
+            (records && is_optional && self.records_longtics()).then_some("-longtics")
         }
     }
 
@@ -444,7 +482,7 @@ pub fn extra_complevel(extra_args: &[String]) -> Option<String> {
 }
 
 /// "-longtics" or "-shorttics", if in the extra args.
-pub fn extra_longtics(extra_args: &[String]) -> Option<String> {
+pub fn extra_tics(extra_args: &[String]) -> Option<String> {
     (extra_args.iter())
         .find(|a| ["-longtics", "-shorttics"].contains(&a.as_str()))
         .cloned()
@@ -597,6 +635,17 @@ mod tests {
         profile.complevel = Some(Complevel::Vanilla);
         profile.skill = Some(5);
         assert_eq!(args(&profile, false, None), "-complevel 2 -skill 5");
+        profile.longtics = Some(false);
+        assert_eq!(
+            args(&profile, false, None),
+            "-complevel 2 -skill 5 -shorttics"
+        );
+        profile.set_extra_args("-longtics");
+        assert_eq!(
+            args(&profile, false, None),
+            "-complevel 2 -skill 5 -longtics"
+        );
+        profile.longtics = None;
         profile.set_extra_args("-cl 11 -uv");
         assert_eq!(args(&profile, true, None), "-record demo -cl 11 -uv");
 
@@ -619,7 +668,7 @@ mod tests {
             profile.sourceport = Some(Sourceport::Executable(format!("/usr/bin/{port}")));
             profile.complevel = complevel;
             profile.set_extra_args(extra_args);
-            (profile.longtics_support(), profile.launch_longtics())
+            (profile.longtics_support(), profile.records_longtics())
         };
         let same_format = Longtics::Optional {
             extends_format: false,
@@ -637,12 +686,12 @@ mod tests {
             ("dsda-doom", vanilla, "", (extends_format, false)),
             ("dsda-doom", boom, "", (Longtics::Unsupported, false)),
             ("dsda-doom", None, "-cl 9", (Longtics::Unsupported, false)),
-            ("woof", mbf21, "", (Longtics::Always, false)),
+            ("woof", mbf21, "", (Longtics::Always, true)),
             ("nugget-doom", vanilla, "", (extends_format, false)),
-            ("prboom-plus", None, "", (Longtics::Always, false)),
-            ("prboom-plus", mbf21, "", (Longtics::Always, false)),
+            ("prboom-plus", None, "", (Longtics::Always, true)),
+            ("prboom-plus", mbf21, "", (Longtics::Always, true)),
             ("crispy-heretic", None, "", (extends_format, false)),
-            ("eternity", None, "", (Longtics::Always, false)),
+            ("eternity", None, "", (Longtics::Always, true)),
             ("eternity", None, "-vanilla", (extends_format, false)),
             ("uzdoom", None, "", (Longtics::Unsupported, false)),
         ] {
@@ -655,11 +704,47 @@ mod tests {
 
         profile.longtics = Some(true);
         profile.sourceport = Some(Sourceport::Executable("/usr/bin/crispy-doom".into()));
-        assert!(profile.launch_longtics());
+        assert!(profile.records_longtics());
         profile.sourceport = Some(Sourceport::Executable("/usr/bin/dsda-doom".into()));
         profile.iwad = Some("/g/heretic.wad".into());
         assert_eq!(profile.longtics_support(), Longtics::Unsupported);
-        assert!(!profile.launch_longtics());
+        assert!(!profile.records_longtics());
+    }
+
+    #[test]
+    fn tics_args() {
+        const ALL: &[Option<bool>] = &[None, Some(true), Some(false)];
+        const NOT_LONG: &[Option<bool>] = &[None, Some(false)];
+        const FIXED: &[Option<bool>] = &[None];
+        let (long, short) = (Some("-longtics"), Some("-shorttics"));
+        let (vanilla, boom) = (Some(Complevel::Vanilla), Some(Complevel::Boom));
+        // Expected: choices, then the args of recording with auto, long and short tics
+        for (port, complevel, choices, recording) in [
+            ("dsda-doom", None, ALL, [long, long, short]),
+            ("dsda-doom", vanilla, ALL, [None, long, short]),
+            ("dsda-doom", boom, NOT_LONG, [None, None, short]),
+            ("woof", None, ALL, [None, None, short]),
+            ("prboom-plus", None, ALL, [None, None, short]),
+            ("crispy-doom", None, ALL, [None, long, short]),
+            ("chocolate-heretic", None, ALL, [None, long, None]),
+            ("eternity", None, FIXED, [None, None, None]),
+            ("uzdoom", None, FIXED, [None, None, None]),
+        ] {
+            let mut profile = Profile {
+                iwad: Some("/g/doom2.wad".into()),
+                sourceport: Some(Sourceport::Executable(format!("/usr/bin/{port}"))),
+                complevel,
+                ..Default::default()
+            };
+            assert_eq!(profile.longtics_choices(), choices, "{port} {complevel:?}");
+            let playing = [None, None, recording[2]];
+            for (i, longtics) in ALL.iter().enumerate() {
+                profile.longtics = *longtics;
+                let args = [profile.tics_arg(true), profile.tics_arg(false)];
+                let expected = [recording[i], playing[i]];
+                assert_eq!(args, expected, "{port} {complevel:?} {longtics:?}");
+            }
+        }
     }
 
     #[test]

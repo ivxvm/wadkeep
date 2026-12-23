@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- "Longtics" profile option (Ctrl+T) is now "Tics": Auto, Long or Short. Short passes `-shorttics`, also when not recording, so it can be forced where a port records with long tics by default, as with MBF21 in Woof
+- `wadkeep info` prints "tics" instead of "longtics"
+
 ## [1.2.0] - 2026-12-22
 
 ### Added

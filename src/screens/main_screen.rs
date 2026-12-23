@@ -31,8 +31,8 @@ use crate::{
     helpers::{cycle, ellipsize_path, init_terminal, restore_terminal, wrap_index_offset},
     levelstat::{LevelstatSession, clear_levelstat, fitting_sessions, read_levelstat},
     profile::{
-        Launch, Profile, ProfileSorting, WarpTo, WrapperMode, extra_complevel, extra_longtics,
-        extra_skill,
+        Launch, Profile, ProfileSorting, WarpTo, WrapperMode, extra_complevel, extra_skill,
+        extra_tics,
     },
     screens::Screen,
     screens::about_screen::open_about_screen,
@@ -319,15 +319,14 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
     let skill = active_profile
         .map_or("Auto".into(), launch_skill_label)
         .set_style(skill_style);
-    let longtics_style = match active_profile.map(|p| (p.longtics_support(), p.longtics)) {
-        Some((Longtics::Unsupported | Longtics::Always, _)) => state.theme.placeholder,
-        Some((_, Some(true))) => state.theme.wrapper_on,
-        Some((_, Some(false))) => state.theme.wrapper_off,
+    let tics_style = match active_profile {
+        Some(p) if p.longtics_choices().len() == 1 => state.theme.placeholder,
+        Some(p) if p.usable_longtics().is_some() => state.theme.wrapper_on,
         _ => state.theme.file_secondary,
     };
-    let longtics = active_profile
-        .map_or("Auto".into(), longtics_label)
-        .set_style(longtics_style);
+    let tics = active_profile
+        .map_or("Auto".into(), tics_label)
+        .set_style(tics_style);
     let profile_options_block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
@@ -349,8 +348,8 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
             ]),
             Line::from(vec![
                 "Ctrl+T: ".fg(state.theme.hotkey_fg),
-                "Longtics:  ".into(),
-                longtics,
+                "Tics:      ".into(),
+                tics,
             ]),
             Line::from(vec![
                 "Ctrl+U: ".fg(state.theme.hotkey_fg),
@@ -584,20 +583,21 @@ pub fn launch_skill_label(profile: &Profile) -> String {
     }
 }
 
-/// Like `complevel_label`: "On", "Off", "Auto (On)" or "Auto".
-pub fn longtics_label(profile: &Profile) -> String {
-    if let Some(arg) = extra_longtics(&profile.extra_args_list()) {
+/// Like `complevel_label`: "Long", "Short", "Auto (Long)" or "Auto"; "Long only" if it's fixed.
+pub fn tics_label(profile: &Profile) -> String {
+    if let Some(arg) = extra_tics(&profile.extra_args_list()) {
         return format!("{arg} (extra args)");
     }
-    let label = match (profile.longtics_support(), profile.longtics) {
-        (Longtics::Unsupported, _) => "Not supported",
-        (Longtics::Always, _) => "Always on",
-        (Longtics::Optional { .. }, Some(true)) => "On",
-        (Longtics::Optional { .. }, Some(false)) => "Off",
-        (Longtics::Optional { .. }, None) => match profile.recording && profile.launch_longtics() {
-            true => "Auto (On)",
-            false => "Auto",
+    let label = match profile.usable_longtics() {
+        Some(true) => "Long",
+        Some(false) => "Short",
+        None if profile.longtics_choices().len() == 1 => match profile.longtics_support() {
+            Longtics::Always => "Long only",
+            _ => "Not supported",
         },
+        None if !profile.recording => "Auto",
+        None if profile.records_longtics() => "Auto (Long)",
+        None => "Auto (Short)",
     };
     label.to_string()
 }
@@ -892,10 +892,10 @@ pub fn handle_main_screen_event(
                     }
                     KeyCode::Char('t') if is_ctrl => {
                         if let Some(profile) = active_profile
-                            && matches!(profile.longtics_support(), Longtics::Optional { .. })
+                            && let choices = profile.longtics_choices()
+                            && choices.len() > 1
                         {
-                            profile.longtics =
-                                cycle(&[None, Some(true), Some(false)], profile.longtics);
+                            profile.longtics = cycle(&choices, profile.usable_longtics());
                         }
                     }
                     KeyCode::Char('u') if is_ctrl && has_active_profile => {
@@ -1585,10 +1585,19 @@ mod tests {
         state.profiles[0].recording = true;
         let screen = rendered(&state, 120, 40);
         assert!(screen.contains("Complevel: Auto (MBF21)"), "{screen}");
-        assert!(screen.contains("Ctrl+T: Longtics:  Auto (On)"), "{screen}");
+        assert!(
+            screen.contains("Ctrl+T: Tics:      Auto (Long)"),
+            "{screen}"
+        );
         assert!(screen.contains("Auto (4: Ultra-Violence)"), "{screen}");
         state.profiles[0].wad_complevel = Some(Complevel::Boom);
         assert_eq!(complevel_label(&state.profiles[0]), "Auto (Boom)");
+        assert_eq!(tics_label(&state.profiles[0]), "Auto (Short)");
+        state.profiles[0].longtics = Some(true); // Not allowed by Boom
+        assert_eq!(tics_label(&state.profiles[0]), "Auto (Short)");
+        state.profiles[0].longtics = Some(false);
+        assert_eq!(tics_label(&state.profiles[0]), "Short");
+        state.profiles[0].longtics = None;
 
         state.profiles[0].set_extra_args("-cl 11 -uv");
         assert_eq!(complevel_label(&state.profiles[0]), "-cl 11 (extra args)");

@@ -240,6 +240,15 @@ impl Sourceport {
         }
     }
 
+    /// Whether the port takes `-shorttics`, which rounds turning even when not recording.
+    pub fn supports_shorttics(&self) -> bool {
+        const DOOM_ONLY: [&str; 2] = ["crispy", "chocolate"];
+        const OTHER_GAMES: [&str; 3] = ["heretic", "hexen", "strife"];
+        let name = self.port_name();
+        let has_any = |parts: &[&str]| parts.iter().any(|part| name.contains(part));
+        self.supports_complevel() || (has_any(&DOOM_ONLY) && !has_any(&OTHER_GAMES))
+    }
+
     pub fn supports_mbf21(&self) -> bool {
         self.supports_complevel() && !self.port_name().contains("prboom")
     }
