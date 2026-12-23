@@ -4,10 +4,17 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use crate::{State, profile::Profile};
+use crate::{
+    State,
+    profile::{Profile, work_dir_name},
+};
+
+/// Leaves room for a number within the usual limit of 255
+const MAX_AUTOMATIC_TITLE_BYTES: usize = 240;
+const MAX_TITLE_BYTES: usize = 255;
 
 /// Rereads the profile's files after it was edited. An automatic title follows them, made
-/// unique with a number, and the profile's screenshot and demo folders follow the title.
+/// unique with a number, and the profile's folders follow the title.
 pub fn refresh_profile(state: &mut State, idx: usize) {
     let Some(profile) = state.profiles.get_mut(idx) else {
         return;
@@ -34,8 +41,8 @@ pub fn load_profile_files(state: &mut State, idx: usize) {
     profile.computed_title = title;
 }
 
-/// Renames the profile along with its screenshot and demo folders; an empty title makes it
-/// automatic. The error tells why the title can't be used.
+/// Renames the profile along with its folders; an empty title makes it automatic. The
+/// error tells why the title can't be used.
 pub fn rename_profile(state: &mut State, idx: usize, title: &str) -> Result<(), String> {
     let title = title.trim();
     let Some(profile) = state.profiles.get_mut(idx) else {
@@ -53,7 +60,7 @@ pub fn rename_profile(state: &mut State, idx: usize, title: &str) -> Result<(), 
     }
     check_title(state, Some(idx), title)?;
     move_title_folders(state, idx, &old_title, title)
-        .map_err(|e| format!("Failed to rename the profile's folders: {e}"))?;
+        .map_err(|e| format!("Failed to rename the profile's folder: {e}"))?;
     state.profiles[idx].set_title(title);
     Ok(())
 }
@@ -67,46 +74,73 @@ pub fn check_title(state: &State, idx: Option<usize>, title: &str) -> Result<(),
         return Err(format!("Profile `{title}` already exists"));
     }
     let old_title = idx.map(|i| state.profiles[i].display_title());
-    for (kind, parent) in [
-        ("Screenshot", &state.screenshot_folder),
-        ("Demo", &state.demo_folder),
-    ] {
-        if is_folder_occupied(parent, old_title, title) {
-            return Err(format!("{kind} folder `{title}` already exists"));
-        }
+    if is_work_dir_occupied(state, old_title, title) {
+        let dir = state.profiles_dir.join(work_dir_name(title));
+        return Err(format!("Folder `{}` already exists", dir.display()));
     }
     Ok(())
 }
 
-/// Numbers repeated titles, as in configs from versions that allowed them. Folders stay as
-/// they are, since the profiles shared them.
-pub fn number_repeated_titles(profiles: &mut [Profile]) {
-    for idx in 0..profiles.len() {
-        let title = profiles[idx].display_title().to_string();
-        if title.is_empty() || !is_title_taken(&profiles[..idx], None, &title) {
+/// Brings profiles saved by earlier versions to unique titles usable as folder names, and names
+/// their work dirs after them. Returns whether there's something to save.
+pub fn upgrade_profiles(state: &mut State) -> bool {
+    let mut is_changed = fix_titles(&mut state.profiles);
+    for idx in 0..state.profiles.len() {
+        if state.profiles[idx].display_title().is_empty() {
+            state.profiles[idx].title = None;
+            refresh_profile(state, idx);
+            is_changed = true;
+        }
+    }
+    for idx in 0..state.profiles.len() {
+        let profile = &state.profiles[idx];
+        if profile.legacy_id.is_none() {
             continue;
         }
-        let unique = unique_title(&title, |t| !is_title_taken(profiles, None, t));
-        info!("Renamed repeated profile \"{title}\" to \"{unique}\"");
+        let old = profile.work_dir(&state.profiles_dir);
+        let new = (state.profiles_dir).join(work_dir_name(profile.display_title()));
+        match move_folder(state, &old, &new) {
+            Ok(()) => {
+                state.profiles[idx].legacy_id = None;
+                is_changed = true;
+            }
+            Err(e) => warn!("Failed to rename {old:?} after its profile, leaving it as is: {e}"),
+        }
+    }
+    is_changed
+}
+
+/// Numbers repeated titles and replaces ones unusable as folder names. Screenshot and demo
+/// folders stay as they are, since the profiles shared them.
+fn fix_titles(profiles: &mut [Profile]) -> bool {
+    let mut is_changed = false;
+    for idx in 0..profiles.len() {
+        let title = profiles[idx].display_title().to_string();
+        if title.is_empty()
+            || (is_folder_name(&title) && !is_title_taken(&profiles[..idx], None, &title))
+        {
+            continue;
+        }
+        let unique = unique_title(&clean_title(&title), |t| {
+            is_folder_name(t) && !is_title_taken(profiles, Some(idx), t)
+        });
+        info!("Renamed profile \"{title}\" to \"{unique}\"");
         match &mut profiles[idx].title {
             Some(title) => *title = unique,
             None => profiles[idx].computed_title = unique,
         }
+        is_changed = true;
     }
+    is_changed
 }
 
 /// Expects `computed_title` just computed from the profile's files.
 fn set_automatic_title(state: &mut State, idx: usize, old_title: &str) {
-    let base = state.profiles[idx].computed_title.clone();
-    let moves_folders = owns_title_folders(state, idx, old_title);
+    let base = clean_title(&state.profiles[idx].computed_title);
     let is_free = |title: &str| {
-        let is_blocked = |parent| is_folder_occupied(parent, Some(old_title), title);
-        !is_title_taken(&state.profiles, Some(idx), title)
-            && (title == old_title
-                || !moves_folders
-                || ![&state.screenshot_folder, &state.demo_folder]
-                    .into_iter()
-                    .any(|parent| title_folder_exists(parent, old_title) && is_blocked(parent)))
+        is_folder_name(title)
+            && !is_title_taken(&state.profiles, Some(idx), title)
+            && !is_work_dir_occupied(state, Some(old_title), title)
     };
     // A number stays even when the title without it becomes free
     let title = match is_numbered(old_title, &base) && is_free(old_title) {
@@ -116,7 +150,10 @@ fn set_automatic_title(state: &mut State, idx: usize, old_title: &str) {
     if title != old_title
         && let Err(e) = move_title_folders(state, idx, old_title, &title)
     {
-        warn!("Failed to rename folders of \"{old_title}\" to \"{title}\": {e}");
+        // Keeping the title keeps the profile's saves
+        warn!("Failed to rename folder of \"{old_title}\" to \"{title}\": {e}");
+        state.profiles[idx].computed_title = old_title.to_string();
+        return;
     }
     state.profiles[idx].computed_title = title;
 }
@@ -132,6 +169,16 @@ fn unique_title(base: &str, is_free: impl Fn(&str) -> bool) -> String {
         .expect("some number is free")
 }
 
+/// Makes `title` usable as a folder name, even with a number added.
+fn clean_title(title: &str) -> String {
+    let mut title = title.replace('/', "_");
+    title.truncate(title.floor_char_boundary(MAX_AUTOMATIC_TITLE_BYTES));
+    match title.as_str() {
+        "" | "." | ".." => "_".into(),
+        _ => title,
+    }
+}
+
 /// Whether `title` is one of those `unique_title` gives for `base`.
 fn is_numbered(title: &str, base: &str) -> bool {
     match title.strip_prefix(base) {
@@ -142,11 +189,15 @@ fn is_numbered(title: &str, base: &str) -> bool {
     }
 }
 
-/// Ignores case, as the folders may be on a case-insensitive filesystem.
+/// Compares names of work dirs, which can be the same for different titles, ignoring case, as
+/// the folders may be on a case-insensitive filesystem.
 fn is_title_taken(profiles: &[Profile], except: Option<usize>, title: &str) -> bool {
-    let title = title.to_lowercase();
     (profiles.iter().enumerate())
-        .any(|(i, p)| Some(i) != except && p.display_title().to_lowercase() == title)
+        .any(|(i, p)| Some(i) != except && is_same_folder_name(p.display_title(), title))
+}
+
+fn is_same_folder_name(a: &str, b: &str) -> bool {
+    work_dir_name(a).to_lowercase() == work_dir_name(b).to_lowercase()
 }
 
 /// Titles such as "a/b", ".." or "/home" would lead elsewhere.
@@ -155,27 +206,38 @@ fn is_folder_name(title: &str) -> bool {
     matches!(components.next(), Some(Component::Normal(_)))
         && components.next().is_none()
         && !title.contains('/')
+        && title.len() <= MAX_TITLE_BYTES
 }
 
-fn title_folder_exists(parent: &str, title: &str) -> bool {
-    !parent.is_empty() && Path::new(parent).join(title).exists()
+/// Whether the work dir `title` would have holds something, which is left by some other profile,
+/// whose saves this one would get.
+fn is_work_dir_occupied(state: &State, old_title: Option<&str>, title: &str) -> bool {
+    let name = work_dir_name(title);
+    let path = state.profiles_dir.join(&name);
+    let old_name = old_title.map(work_dir_name);
+    if state.profiles_dir.as_os_str().is_empty()
+        || old_name.as_ref() == Some(&name)
+        || !path.exists()
+    {
+        return false;
+    }
+    // On a case-insensitive filesystem the old dir is found under the new name as well
+    let is_old_dir = old_name.is_some_and(|n| n.to_lowercase() == name.to_lowercase())
+        && !fs::read_dir(&state.profiles_dir)
+            .is_ok_and(|entries| entries.flatten().any(|e| e.file_name() == *name));
+    !is_old_dir && fs::read_dir(&path).map_or(true, |mut entries| entries.next().is_some())
 }
 
-/// Whether `parent` has something named `title` other than an empty folder or, when only the
-/// case differs, the folder of `old_title` itself.
-fn is_folder_occupied(parent: &str, old_title: Option<&str>, title: &str) -> bool {
-    if !title_folder_exists(parent, title) {
-        return false;
+/// Screenshot and demo folders of the profile, whether they exist or not.
+fn title_folders(state: &State, idx: usize, title: &str) -> Vec<PathBuf> {
+    if !owns_title_folders(state, idx, title) {
+        return Vec::new();
     }
-    let path = Path::new(parent).join(title);
-    // On a case-insensitive filesystem the old folder is found under the new title as well
-    let is_old_folder = old_title.is_some_and(|t| t.to_lowercase() == title.to_lowercase())
-        && !fs::read_dir(parent)
-            .is_ok_and(|entries| entries.flatten().any(|e| e.file_name() == title));
-    if is_old_folder {
-        return false;
-    }
-    fs::read_dir(&path).map_or(true, |mut entries| entries.next().is_some())
+    [&state.screenshot_folder, &state.demo_folder]
+        .into_iter()
+        .filter(|parent| !parent.is_empty())
+        .map(|parent| Path::new(parent).join(title))
+        .collect()
 }
 
 /// Folders named after a profile never played are left by some other one, e.g. deleted since.
@@ -186,43 +248,44 @@ fn owns_title_folders(state: &State, idx: usize, title: &str) -> bool {
         && !is_title_taken(&state.profiles, Some(idx), title)
 }
 
-/// Renames the profile's folders, either all or none, and updates paths of demos in them.
+/// Renames the profile's work dir, then its screenshot and demo folders. Those stay as they are if
+/// the new name is occupied or renaming fails. `old_title` is given apart, as the profile may have
+/// lost it already.
 fn move_title_folders(
     state: &mut State,
     idx: usize,
     old_title: &str,
     new_title: &str,
 ) -> io::Result<()> {
-    if !owns_title_folders(state, idx, old_title) {
+    // A new profile has no title, and one with a legacy id has its work dir named after that
+    if !old_title.is_empty() && state.profiles[idx].legacy_id.is_none() {
+        let work_dir = |title| state.profiles_dir.join(work_dir_name(title));
+        move_folder(state, &work_dir(old_title), &work_dir(new_title))?;
+    }
+    for old in title_folders(state, idx, old_title) {
+        let new = old.with_file_name(new_title);
+        if let Err(e) = move_folder(state, &old, &new) {
+            warn!("Failed to rename {old:?} to {new:?}, leaving it as is: {e}");
+        }
+    }
+    Ok(())
+}
+
+/// Renames the folder, if it exists, and updates paths of demos in it. Fails if `new` exists and
+/// isn't empty.
+fn move_folder(state: &mut State, old: &Path, new: &Path) -> io::Result<()> {
+    if old == new || !old.exists() {
         return Ok(());
     }
-    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-    for parent in [&state.screenshot_folder, &state.demo_folder] {
-        if !title_folder_exists(parent, old_title) {
-            continue;
-        }
-        let parent = Path::new(parent);
-        let (old, new) = (parent.join(old_title), parent.join(new_title));
-        // Fails if `new` exists and isn't empty
-        if let Err(e) = fs::rename(&old, &new) {
-            for (old, new) in &moved {
-                if let Err(e) = fs::rename(new, old) {
-                    warn!("Failed to rename {new:?} back to {old:?}: {e}");
-                }
-            }
-            return Err(e);
-        }
-        moved.push((old, new));
-    }
-    for (old, new) in &moved {
-        info!("Renamed folder {old:?} to {new:?}");
-        // Other profiles may list demos from it as well
-        for profile in &mut state.profiles {
-            let personal = profile.personal_demos.iter_mut().map(|d| &mut d.path);
-            for path in personal.chain(&mut profile.external_demos) {
-                if let Ok(rest) = Path::new(path.as_str()).strip_prefix(old) {
-                    *path = new.join(rest).display().to_string();
-                }
+    fs::create_dir_all(new.parent().unwrap_or(Path::new("")))?;
+    fs::rename(old, new)?;
+    info!("Renamed folder {old:?} to {new:?}");
+    // Other profiles may list demos from it as well
+    for profile in &mut state.profiles {
+        let personal = profile.personal_demos.iter_mut().map(|d| &mut d.path);
+        for path in personal.chain(&mut profile.external_demos) {
+            if let Ok(rest) = Path::new(path.as_str()).strip_prefix(old) {
+                *path = new.join(rest).display().to_string();
             }
         }
     }
@@ -253,9 +316,11 @@ mod tests {
         state.profiles.iter().map(Profile::display_title).collect()
     }
 
-    /// State with folders in a new temporary one, which the caller removes
-    fn state_with_folders(profiles: Vec<Profile>) -> (State, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("wadkeep-titles-{}", uuid::Uuid::new_v4()));
+    /// State with folders in a new temporary one, which the caller removes. Tests run in parallel,
+    /// so each needs its own `name`.
+    fn state_with_folders(name: &str, profiles: Vec<Profile>) -> (State, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("wadkeep-titles-{name}-{}", std::process::id()));
         let (shots, demos) = (dir.join("shots"), dir.join("demos"));
         fs::create_dir_all(&shots).unwrap();
         fs::create_dir_all(&demos).unwrap();
@@ -263,6 +328,7 @@ mod tests {
             profiles,
             screenshot_folder: shots.display().to_string(),
             demo_folder: demos.display().to_string(),
+            profiles_dir: dir.join("profiles"),
             ..Default::default()
         };
         (state, dir)
@@ -274,14 +340,14 @@ mod tests {
     }
 
     #[test]
-    fn rename_moves_folders_or_is_refused() {
-        let (mut state, dir) = state_with_folders(vec![titled("Doom"), titled("Heretic")]);
+    fn rename_moves_folders() {
+        let (mut state, dir) =
+            state_with_folders("rename", vec![titled("Doom"), titled("Heretic")]);
         let demo = |folder: &str| {
             let path = dir.join("demos").join(folder).join("a.lmp");
             path.display().to_string()
         };
         write(dir.join("shots/Doom/a.png"));
-        write(dir.join("shots/Shots/b.png"));
         write(dir.join("demos/Doom/a.lmp"));
         write(dir.join("demos/Taken/b.lmp"));
         state.profiles[0].personal_demos.push(Demo {
@@ -291,7 +357,7 @@ mod tests {
         state.profiles[0].external_demos = vec!["/other/Doom/c.lmp".into()];
         state.profiles[1].external_demos = vec![demo("Doom")];
 
-        for title in ["Taken", "Shots", "HERETIC", "..", "a/b", "/home"] {
+        for title in ["HERETIC", "..", "a/b", "/home"] {
             assert!(rename_profile(&mut state, 0, title).is_err(), "{title}");
             assert_eq!(titles(&state), ["Doom", "Heretic"]);
             assert!(dir.join("shots/Doom/a.png").exists(), "{title}");
@@ -308,6 +374,13 @@ mod tests {
 
         rename_profile(&mut state, 0, "DOOM 2").unwrap();
         assert!(dir.join("demos/DOOM 2/a.lmp").exists());
+
+        // An occupied demo folder doesn't prevent renaming, and both are left as they are
+        rename_profile(&mut state, 0, "Taken").unwrap();
+        assert_eq!(titles(&state), ["Taken", "Heretic"]);
+        assert!(dir.join("shots/Taken/a.png").exists());
+        assert!(dir.join("demos/DOOM 2/a.lmp").exists() && dir.join("demos/Taken/b.lmp").exists());
+        assert_eq!(state.profiles[0].personal_demos[0].path, demo("DOOM 2"));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -336,7 +409,7 @@ mod tests {
 
     #[test]
     fn folders_follow_automatic_titles() {
-        let (mut state, dir) = state_with_folders(vec![with_iwad("/g/doom2.wad")]);
+        let (mut state, dir) = state_with_folders("automatic", vec![with_iwad("/g/doom2.wad")]);
         refresh_profile(&mut state, 0);
         write(dir.join("shots/Vanilla Doom 2/a.png"));
         write(dir.join("shots/Vanilla Heretic/b.png"));
@@ -352,9 +425,13 @@ mod tests {
         state.profiles[0].last_played = Some(Local::now());
         state.profiles[0].iwad = Some("/g/heretic.wad".into());
         refresh_profile(&mut state, 0);
-        assert_eq!(titles(&state), ["Vanilla Heretic (2)"]);
-        assert!(dir.join("shots/Vanilla Heretic (2)/a.png").exists());
+        assert_eq!(titles(&state), ["Vanilla Heretic"]);
+        assert!(dir.join("shots/Vanilla Doom 2/a.png").exists());
         assert!(dir.join("shots/Vanilla Heretic/b.png").exists());
+
+        state.profiles[0].iwad = Some("/g/hexen.wad".into());
+        refresh_profile(&mut state, 0);
+        assert!(dir.join("shots/Vanilla Hexen/b.png").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -371,7 +448,69 @@ mod tests {
             ],
             ..Default::default()
         };
-        number_repeated_titles(&mut state.profiles);
+        assert!(fix_titles(&mut state.profiles));
         assert_eq!(titles(&state), ["Doom", "doom (3)", "Doom (4)", "Doom (2)"]);
+        assert!(!fix_titles(&mut state.profiles));
+    }
+
+    #[test]
+    fn unusable_titles_are_replaced() {
+        let long = "é".repeat(200);
+        let mut profiles = ["a/b", "a_b", "..", &long].map(titled);
+        assert!(fix_titles(&mut profiles));
+        let long = "é".repeat(120);
+        let expected = ["a_b (2)", "a_b", "_", &long];
+        assert_eq!(profiles.each_ref().map(Profile::display_title), expected);
+        assert!(!fix_titles(&mut profiles));
+    }
+
+    #[test]
+    fn work_dirs_follow_titles() {
+        let (mut state, dir) = state_with_folders("work-dirs", vec![with_iwad("/g/tnt.wad")]);
+        let save = |name: &str| dir.join("profiles").join(name).join("a.dsg");
+        refresh_profile(&mut state, 0);
+        write(save("Vanilla TNT_ Evilution"));
+        write(save("Vanilla Doom 2"));
+
+        // Another's saves are neither taken over nor replaced
+        state.profiles[0].iwad = Some("/g/doom2.wad".into());
+        refresh_profile(&mut state, 0);
+        assert_eq!(titles(&state), ["Vanilla Doom 2 (2)"]);
+        assert!(save("Vanilla Doom 2 (2)").exists() && save("Vanilla Doom 2").exists());
+        assert!(rename_profile(&mut state, 0, "Vanilla Doom 2").is_err());
+
+        rename_profile(&mut state, 0, "Why?").unwrap();
+        rename_profile(&mut state, 0, "Why:").unwrap();
+        assert_eq!(titles(&state), ["Why:"]);
+        assert!(save("Why_").exists());
+        assert!(state.profiles[0].work_dir(&state.profiles_dir).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_work_dirs_are_renamed() {
+        let mut profiles = ["Doom", "Heretic", "Hexen"].map(titled);
+        for (profile, id) in profiles.iter_mut().zip(["id0", "id1", "id2"]) {
+            profile.legacy_id = Some(id.into());
+        }
+        let (mut state, dir) = state_with_folders("legacy", profiles.into());
+        let save = |name: &str| dir.join("profiles").join(name).join("a.lmp");
+        write(save("id0"));
+        write(save("id1"));
+        write(save("Heretic"));
+        state.profiles[0].external_demos = vec![save("id0").display().to_string()];
+
+        assert!(upgrade_profiles(&mut state));
+        assert!(save("Doom").exists() && !save("id0").exists());
+        assert_eq!(
+            state.profiles[0].external_demos[0],
+            save("Doom").display().to_string()
+        );
+        // The name is occupied, so the old one stays in use
+        assert!(save("id1").exists());
+        let ids = (state.profiles.iter()).map(|p| p.legacy_id.as_deref());
+        assert_eq!(ids.collect::<Vec<_>>(), [None, Some("id1"), None]);
+        assert!(!upgrade_profiles(&mut state));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -39,7 +39,7 @@ use screens::{
 };
 use sourceport::{FlatpakApp, Sourceport};
 use theme::*;
-use titles::{load_profile_files, number_repeated_titles, refresh_profile};
+use titles::{load_profile_files, refresh_profile, upgrade_profiles};
 
 #[derive(Educe, Serialize, Deserialize)]
 #[educe(Default)]
@@ -251,7 +251,12 @@ fn load_state(config_path: &Path) -> std::io::Result<State> {
         .parent()
         .map_or_else(PathBuf::new, Path::to_path_buf)
         .join("profiles");
-    number_repeated_titles(&mut state.profiles);
+    // Saved right away, as commands that only print something don't save
+    if upgrade_profiles(&mut state)
+        && let Err(e) = confy::store_path(config_path, &state)
+    {
+        warn!("Failed to save upgraded config: {e}");
+    }
     Ok(state)
 }
 

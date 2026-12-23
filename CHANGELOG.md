@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "Longtics" profile option (Ctrl+T) is now "Tics": Auto, Long or Short. Short passes `-shorttics`, also when not recording, so it can be forced where a port records with long tics by default, as with MBF21 in Woof
 - Warps no longer use the profile's Complevel and Tics options, and their skill is changed with Ctrl+S instead of [ and ]
 - `wadkeep info` prints "tics" instead of "longtics"
+- Profile folders, which hold saves and sourceport configs, are named after profile titles instead of ids and renamed along with them. Existing ones are renamed on the first start, after which earlier versions won't find them
+- A title is no longer refused or numbered because a screenshot or demo folder with that name exists. When renaming a profile, such a folder, unless empty, and the profile's old one are both left as they are
 
 ## [1.2.0] - 2026-12-22
 

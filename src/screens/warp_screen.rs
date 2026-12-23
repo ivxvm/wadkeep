@@ -614,7 +614,7 @@ mod tests {
         let mut state = warp_state();
         state.profiles[0].warp.input = "7".into();
         state.profiles[0].set_extra_args("-nomusic");
-        let screen = rendered(&state, 160, 40);
+        let screen = rendered(&state, 200, 40);
         for text in [
             r#""-warp" "7" "-skill" "4""#,
             "-nomusic",

@@ -8,7 +8,6 @@ use std::{
     process::Command,
     time::Duration,
 };
-use uuid::Uuid;
 
 use crate::{
     State,
@@ -66,8 +65,9 @@ pub enum Launch<'a> {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
-    /// Names the profile's work dir
-    pub id: Uuid,
+    /// Names the work dir in configs from version 1.2.0 and older, until it's renamed after the title
+    #[serde(rename = "id", skip_serializing_if = "Option::is_none")]
+    pub legacy_id: Option<String>,
     pub title: Option<String>,
     /// Persisted so the list can show titles without scanning every profile's WADs on startup.
     pub computed_title: String,
@@ -148,7 +148,10 @@ impl Profile {
 
     /// The port's cwd.
     pub fn work_dir(&self, profiles_dir: &Path) -> PathBuf {
-        profiles_dir.join(self.id.to_string())
+        match &self.legacy_id {
+            Some(id) => profiles_dir.join(id),
+            None => profiles_dir.join(work_dir_name(self.display_title())),
+        }
     }
 
     pub fn build_cmd(
@@ -572,6 +575,16 @@ impl ProfileSorting {
     pub const ALL: [Self; 3] = [Self::Recency, Self::Playtime, Self::Manual];
 }
 
+/// Characters Windows doesn't allow in file names are replaced, as its sourceports can't use such
+/// a cwd, and flatpak options give `:` a meaning.
+pub fn work_dir_name(title: &str) -> String {
+    let name = title.replace(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c), "_");
+    match name.trim_end_matches(['.', ' ']) {
+        "" => "_".into(),
+        name => name.into(),
+    }
+}
+
 fn file_stem(path: &str) -> &str {
     Path::new(path)
         .file_stem()
@@ -630,7 +643,8 @@ fn is_dehacked_patch(path: &str) -> bool {
 
 /// Keeps the same profile selected.
 pub fn sort_profiles(state: &mut State) {
-    let active_profile_id = state.profiles.get(state.active_profile_idx).map(|p| p.id);
+    let active_title =
+        (state.profiles.get(state.active_profile_idx)).map(|p| p.display_title().to_string());
     match state.profile_ordering {
         ProfileSorting::Recency => {
             state
@@ -644,12 +658,12 @@ pub fn sort_profiles(state: &mut State) {
         }
         ProfileSorting::Manual => {}
     }
-    if let Some(id) = active_profile_id {
+    if let Some(title) = active_title {
         state.active_profile_idx = state
             .profiles
             .iter()
             .enumerate()
-            .find(|(_, p)| p.id == id)
+            .find(|(_, p)| p.display_title() == title)
             .map_or(0, |(idx, _)| idx);
     }
 }

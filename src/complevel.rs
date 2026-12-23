@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn lump_of_the_last_wad_wins() {
-        let dir = std::env::temp_dir().join(format!("wadkeep-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("wadkeep-complevel-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let wad = |name: &str, lump: &str, data: &[u8]| {
             let mut bytes = b"PWAD".to_vec();

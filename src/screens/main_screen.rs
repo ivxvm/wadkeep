@@ -11,7 +11,6 @@ use ratatui::{
     widgets::{Block, List, ListState, Padding},
 };
 use std::{fs, path::Path, time::Duration};
-use uuid::Uuid;
 
 use crate::{
     State,
@@ -913,7 +912,6 @@ fn handle_profile_swap(state: &mut State, offset: i32) {
 /// Its title is set by `refresh_profile` once it's in the list.
 pub fn create_new_profile(state: &State) -> Profile {
     let default_profile = Profile {
-        id: Uuid::new_v4(),
         sourceport: state.last_sourceport.clone(),
         iwad: state.last_iwad_path.clone(),
         created_at: Local::now(),

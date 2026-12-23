@@ -695,7 +695,7 @@ mod tests {
     #[test]
     fn native_executables_become_runnable() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("wadkeep-exec-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("wadkeep-exec-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         for (name, mode, expected) in [
             ("woof.AppImage", 0o644, 0o755),
