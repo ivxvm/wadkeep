@@ -4,32 +4,36 @@ use ratatui::{
     style::{Style, Styled},
     widgets::{Block, List, ListState, Padding},
 };
-use serde::{Deserialize, Serialize};
 use std::fs;
 
 use crate::{
     State,
     components::confirmation::{Confirmation, render_confirmation},
-    components::file_explorer::{
-        cd_to_path_or_home, handle_file_explorer_event, path_input_is_valid, try_open_folder,
-    },
     components::hints::{render_hints, split_off_hints},
     helpers::{ellipsize_path, wrap_index_offset},
     screens::Screen,
+    screens::file_browser::{BrowseTarget, open_file_browser},
     titles::refresh_profile,
 };
 
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
-pub enum FileManagerScreen {
-    #[default]
-    Main,
-    AddFile,
-    ModifyFile,
-}
-
 pub fn open_file_manager(state: &mut State) {
     state.active_file_idx = 0;
-    state.active_file_manager_screen = FileManagerScreen::Main;
+    state.active_screen = Screen::FileManager;
+}
+
+pub fn add_file(state: &mut State, path: String) {
+    let profile = &mut state.profiles[state.active_profile_idx];
+    profile.files.push(path.clone());
+    state.active_file_idx = profile.files.len() - 1;
+    refresh_profile(state, state.active_profile_idx);
+    state.last_file_path = Some(path);
+    state.active_screen = Screen::FileManager;
+}
+
+pub fn replace_selected_file(state: &mut State, path: String) {
+    state.profiles[state.active_profile_idx].files[state.active_file_idx] = path.clone();
+    refresh_profile(state, state.active_profile_idx);
+    state.last_file_path = Some(path);
     state.active_screen = Screen::FileManager;
 }
 
@@ -85,10 +89,6 @@ pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
 }
 
 pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
-    let path = state
-        .file_explorer
-        .current()
-        .map(|f| f.path.display().to_string());
     let active_profile = &mut state.profiles[state.active_profile_idx];
     let active_file = active_profile
         .files
@@ -96,8 +96,8 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
         .cloned()
         .or_else(|| state.last_file_path.clone());
     match event {
-        Event::Key(k) if k.kind == KeyEventKind::Press => match state.active_file_manager_screen {
-            FileManagerScreen::Main if state.pending_confirmation.is_some() => {
+        Event::Key(k) if k.kind == KeyEventKind::Press => {
+            if state.pending_confirmation.is_some() {
                 if state.pending_confirmation.take() == Some(Confirmation::Delete)
                     && k.code == KeyCode::Char('x')
                 {
@@ -108,8 +108,9 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                         state.active_file_idx -= 1;
                     }
                 }
+                return;
             }
-            FileManagerScreen::Main => match k.code {
+            match k.code {
                 KeyCode::Char('q') | KeyCode::Esc | KeyCode::Enter => {
                     refresh_profile(state, state.active_profile_idx);
                     state.active_screen = Screen::Main;
@@ -129,68 +130,17 @@ pub fn handle_file_manager_event(event: &Event, mut state: &mut State) {
                     };
                 }
                 KeyCode::Char('a') => {
-                    cd_to_path_or_home(
-                        &mut state.file_explorer,
-                        &mut state.file_explorer_path,
-                        active_file,
-                    );
-                    state.active_file_manager_screen = FileManagerScreen::AddFile;
+                    open_file_browser(state, BrowseTarget::AddFile, active_file);
                 }
                 KeyCode::Char('x') if !active_profile.files.is_empty() => {
                     state.pending_confirmation = Some(Confirmation::Delete);
                 }
                 KeyCode::Char('e') if !active_profile.files.is_empty() => {
-                    cd_to_path_or_home(
-                        &mut state.file_explorer,
-                        &mut state.file_explorer_path,
-                        active_file,
-                    );
-                    state.active_file_manager_screen = FileManagerScreen::ModifyFile
+                    open_file_browser(state, BrowseTarget::ModifyFile, active_file);
                 }
                 _ => {}
-            },
-            FileManagerScreen::AddFile => match k.code {
-                KeyCode::Esc => state.active_file_manager_screen = FileManagerScreen::Main,
-                KeyCode::Enter
-                    if path_input_is_valid(&state.file_explorer, &state.file_explorer_path) =>
-                {
-                    if !try_open_folder(&mut state.file_explorer, &mut state.file_explorer_path)
-                        && let Some(path) = path
-                    {
-                        active_profile.files.push(path.clone());
-                        state.active_file_idx = active_profile.files.len() - 1;
-                        refresh_profile(state, state.active_profile_idx);
-                        state.last_file_path = Some(path);
-                        state.active_file_manager_screen = FileManagerScreen::Main;
-                    }
-                }
-                _ => handle_file_explorer_event(
-                    &mut state.file_explorer,
-                    &mut state.file_explorer_path,
-                    event,
-                ),
-            },
-            FileManagerScreen::ModifyFile => match k.code {
-                KeyCode::Esc => state.active_file_manager_screen = FileManagerScreen::Main,
-                KeyCode::Enter
-                    if path_input_is_valid(&state.file_explorer, &state.file_explorer_path) =>
-                {
-                    if !try_open_folder(&mut state.file_explorer, &mut state.file_explorer_path)
-                        && let Some(path) = path
-                    {
-                        active_profile.files[state.active_file_idx] = path.clone();
-                        refresh_profile(state, state.active_profile_idx);
-                        state.last_file_path = Some(path);
-                        state.active_file_manager_screen = FileManagerScreen::Main;
-                    }
-                }
-                _ => handle_file_explorer_event(
-                    &mut state.file_explorer,
-                    &mut state.file_explorer_path,
-                    event,
-                ),
-            },
-        },
+            }
+        }
         _ => {}
     }
 }

@@ -1,4 +1,4 @@
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use log::{info, warn};
 use ratatui::{
     DefaultTerminal, Frame,
@@ -10,15 +10,11 @@ use ratatui::{
     text::Line,
     widgets::{Block, Padding},
 };
-use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
 use crate::{
     State,
     components::confirmation::{Confirmation, render_confirmation},
-    components::file_explorer::{
-        cd_to_path_or_home, handle_file_explorer_event, path_input_is_valid, try_open_folder,
-    },
     components::hints::{render_hints, split_off_hints},
     components::sectioned_list::{ITEM_CHROME, Item, UNSELECTABLE, render_sectioned_list},
     components::text_input::{TextInput, TextInputAction},
@@ -27,17 +23,10 @@ use crate::{
     launch::{Run, run_active_profile},
     profile::Profile,
     screens::Screen,
+    screens::file_browser::{BrowseTarget, open_file_browser},
 };
 
 const DATE_FORMAT: &str = "%d %b %Y, %H:%M";
-
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
-pub enum DemoManagerScreen {
-    #[default]
-    Main,
-    AddDemo,
-    ModifyDemo,
-}
 
 /// A row of the list, which shows personal demos newest first, then external ones.
 #[derive(Clone, Copy)]
@@ -84,7 +73,26 @@ pub fn open_demo_manager(state: &mut State) {
             profile.supports_levelstat() && profile.is_levelstat_demo(sessions.clone(), d)
         })
         .unwrap_or(0);
-    state.active_demo_manager_screen = DemoManagerScreen::Main;
+    state.active_screen = Screen::DemoManager;
+}
+
+pub fn add_external_demo(state: &mut State, path: String) {
+    let profile = &mut state.profiles[state.active_profile_idx];
+    profile.external_demos.push(path.clone());
+    state.active_demo_idx = demos_count(profile) - 1;
+    state.last_demo_path = Some(path);
+    state.active_screen = Screen::DemoManager;
+}
+
+/// Adds the demo if the selected one isn't external.
+pub fn replace_selected_demo(state: &mut State, path: String) {
+    let profile = &mut state.profiles[state.active_profile_idx];
+    let Some(DemoRow::External(i)) = DemoRow::at(profile, state.active_demo_idx) else {
+        add_external_demo(state, path);
+        return;
+    };
+    profile.external_demos[i] = path.clone();
+    state.last_demo_path = Some(path);
     state.active_screen = Screen::DemoManager;
 }
 
@@ -214,21 +222,10 @@ pub fn render_demo_manager_screen(state: &State, frame: &mut Frame) {
 }
 
 pub fn handle_demo_manager_event(event: &Event, state: &mut State, terminal: &mut DefaultTerminal) {
-    let Event::Key(k) = event else {
-        return;
-    };
+    let Event::Key(k) = event else { return };
     if k.kind != KeyEventKind::Press {
         return;
     }
-    match state.active_demo_manager_screen {
-        DemoManagerScreen::Main => handle_list_key(k, state, terminal),
-        DemoManagerScreen::AddDemo | DemoManagerScreen::ModifyDemo => {
-            handle_browser_key(event, k, state)
-        }
-    }
-}
-
-fn handle_list_key(k: &KeyEvent, state: &mut State, terminal: &mut DefaultTerminal) {
     let profile = &mut state.profiles[state.active_profile_idx];
     let selected = DemoRow::at(profile, state.active_demo_idx);
     if let Some(input) = state.demo_rename_input.as_mut() {
@@ -282,12 +279,7 @@ fn handle_list_key(k: &KeyEvent, state: &mut State, terminal: &mut DefaultTermin
         KeyCode::Char('a') if !k.modifiers.contains(KeyModifiers::ALT) => {
             let start =
                 (profile.external_demos.last().cloned()).or_else(|| state.last_demo_path.clone());
-            cd_to_path_or_home(
-                &mut state.file_explorer,
-                &mut state.file_explorer_path,
-                start,
-            );
-            state.active_demo_manager_screen = DemoManagerScreen::AddDemo;
+            open_file_browser(state, BrowseTarget::AddDemo, start);
         }
         KeyCode::Char('e') => match selected {
             Some(DemoRow::Personal(i)) => {
@@ -296,12 +288,7 @@ fn handle_list_key(k: &KeyEvent, state: &mut State, terminal: &mut DefaultTermin
             }
             Some(DemoRow::External(i)) => {
                 let path = profile.external_demos[i].clone();
-                cd_to_path_or_home(
-                    &mut state.file_explorer,
-                    &mut state.file_explorer_path,
-                    Some(path),
-                );
-                state.active_demo_manager_screen = DemoManagerScreen::ModifyDemo;
+                open_file_browser(state, BrowseTarget::ModifyDemo, Some(path));
             }
             None => {}
         },
@@ -327,42 +314,5 @@ fn delete_demo(profile: &mut Profile, row: DemoRow) {
         DemoRow::External(i) => {
             profile.external_demos.remove(i);
         }
-    }
-}
-
-fn handle_browser_key(event: &Event, k: &KeyEvent, state: &mut State) {
-    match k.code {
-        KeyCode::Esc => {
-            state.active_demo_manager_screen = DemoManagerScreen::Main;
-        }
-        KeyCode::Enter if path_input_is_valid(&state.file_explorer, &state.file_explorer_path) => {
-            if try_open_folder(&mut state.file_explorer, &mut state.file_explorer_path) {
-                return;
-            }
-            let Some(path) = (state.file_explorer.current()).map(|f| f.path.display().to_string())
-            else {
-                return;
-            };
-            let profile = &mut state.profiles[state.active_profile_idx];
-            match (
-                &state.active_demo_manager_screen,
-                DemoRow::at(profile, state.active_demo_idx),
-            ) {
-                (DemoManagerScreen::ModifyDemo, Some(DemoRow::External(i))) => {
-                    profile.external_demos[i] = path.clone();
-                }
-                _ => {
-                    profile.external_demos.push(path.clone());
-                    state.active_demo_idx = demos_count(profile) - 1;
-                }
-            }
-            state.last_demo_path = Some(path);
-            state.active_demo_manager_screen = DemoManagerScreen::Main;
-        }
-        _ => handle_file_explorer_event(
-            &mut state.file_explorer,
-            &mut state.file_explorer_path,
-            event,
-        ),
     }
 }

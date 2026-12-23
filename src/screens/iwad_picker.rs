@@ -8,13 +8,13 @@ use std::{collections::HashMap, fs};
 
 use crate::{
     State,
-    components::file_explorer::cd_to_path_or_home,
     components::hints::{render_hints, split_off_hints},
     components::sectioned_list::{
         ITEM_CHROME, Item, UNSELECTABLE, render_sectioned_list, uses_annotation,
     },
     helpers::{ellipsize_path, natural_cmp, wrap_index_offset},
     screens::Screen,
+    screens::file_browser::{BrowseTarget, open_file_browser},
     titles::refresh_profile,
 };
 
@@ -67,24 +67,10 @@ fn open_iwad_file_browser(state: &mut State) {
     let start_path = current_iwad(state)
         .or(state.last_iwad_path.as_ref())
         .cloned();
-    cd_to_path_or_home(
-        &mut state.file_explorer,
-        &mut state.file_explorer_path,
-        start_path,
-    );
-    state.active_screen = Screen::IwadFileBrowser;
+    open_file_browser(state, BrowseTarget::Iwad, start_path);
 }
 
-/// Where Esc in the IWAD file browser leads: the picker, unless it was skipped.
-pub fn iwad_file_browser_back_screen(state: &State) -> Screen {
-    if state.profile_iwads.is_empty() {
-        Screen::Main
-    } else {
-        Screen::IwadPicker
-    }
-}
-
-fn set_iwad(state: &mut State, iwad: String) {
+pub fn set_iwad(state: &mut State, iwad: String) {
     state.profiles[state.active_profile_idx].iwad = Some(iwad.clone());
     refresh_profile(state, state.active_profile_idx);
     state.last_iwad_path = Some(iwad);

@@ -8,13 +8,13 @@ use std::collections::HashMap;
 
 use crate::{
     State,
-    components::file_explorer::cd_to_path_or_home,
     components::hints::{render_hints, split_off_hints},
     components::sectioned_list::{
         ITEM_CHROME, Item, UNSELECTABLE, render_sectioned_list, uses_annotation,
     },
     helpers::{natural_cmp, wrap_index_offset},
     screens::Screen,
+    screens::file_browser::{BrowseTarget, open_file_browser},
     sourceport::{FlatpakApp, Sourceport, find_installed_flatpak_apps, flatpak_label},
 };
 
@@ -78,12 +78,7 @@ fn open_sourceport_file_browser(state: &mut State) {
         .chain(profile_sourceports.iter().map(|(sp, _)| sp))
         .find_map(Sourceport::executable_path)
         .map(String::from);
-    cd_to_path_or_home(
-        &mut state.file_explorer,
-        &mut state.file_explorer_path,
-        start_path,
-    );
-    state.active_screen = Screen::SourceportFileBrowser;
+    open_file_browser(state, BrowseTarget::Sourceport, start_path);
 }
 
 fn open_flatpak_picker(state: &mut State) {

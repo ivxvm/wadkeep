@@ -16,20 +16,19 @@ use crate::{
     State,
     archive::archive_profile,
     components::confirmation::{Confirmation, render_confirmation},
-    components::file_explorer::cd_to_path_or_home,
     components::hints::{border_hints, hint_spans, render_hints, split_off_hints},
     components::text_input::{TEXT_INPUT_HINTS, TextInput, TextInputAction},
     helpers::{cycle, ellipsize_path, format_playtime, wrap_index_offset},
     launch::{Run, run_active_profile, run_active_profile_setup},
     levelstat::fitting_sessions,
     profile::{Launch, Profile, ProfileSorting, sort_profiles},
-    screens::Screen,
     screens::about_screen::open_about_screen,
     screens::commandline::{
         NEEDS_SOURCEPORT_AND_IWAD, commandline_input, commandline_prefix, copy_commandline,
         edit_extra_args, handle_extra_args_key, render_commandline,
     },
     screens::demo_manager::open_demo_manager,
+    screens::file_browser::{BrowseTarget, open_file_browser},
     screens::file_manager::open_file_manager,
     screens::iwad_picker::open_iwad_picker,
     screens::levelstat_screen::{levelstat_lines, open_levelstat_screen},
@@ -828,23 +827,14 @@ fn handle_global_option_key(key: &KeyEvent, state: &mut State) {
         }
         KeyCode::Char('s') => {
             let folder = state.screenshot_folder.clone();
-            open_folder_browser(state, Screen::ScreenshotFolderBrowser, folder);
+            open_file_browser(state, BrowseTarget::ScreenshotFolder, Some(folder));
         }
         KeyCode::Char('d') => {
             let folder = state.demo_folder.clone();
-            open_folder_browser(state, Screen::DemoFolderBrowser, folder);
+            open_file_browser(state, BrowseTarget::DemoFolder, Some(folder));
         }
         _ => {}
     }
-}
-
-fn open_folder_browser(state: &mut State, browser: Screen, folder: String) {
-    cd_to_path_or_home(
-        &mut state.file_explorer,
-        &mut state.file_explorer_path,
-        Some(folder),
-    );
-    state.active_screen = browser;
 }
 
 /// The filter in effect: the one being typed, else the applied one.

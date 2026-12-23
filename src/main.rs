@@ -1,7 +1,7 @@
 use arboard::Clipboard;
 use chrono::prelude::*;
 use color_eyre::eyre::WrapErr;
-use crossterm::event::{Event, KeyCode, KeyEventKind};
+use crossterm::event::Event;
 use educe::Educe;
 use log::{info, warn};
 use ratatui::{DefaultTerminal, Frame};
@@ -42,7 +42,7 @@ use screens::{
 };
 use sourceport::{FlatpakApp, Sourceport};
 use theme::*;
-use titles::{load_profile_files, refresh_profile, upgrade_profiles};
+use titles::{load_profile_files, upgrade_profiles};
 
 #[derive(Educe, Serialize, Deserialize)]
 #[educe(Default)]
@@ -68,10 +68,6 @@ struct State {
     flatpak_apps: Vec<FlatpakApp>,
     #[serde(skip)]
     active_screen: Screen,
-    #[serde(skip)]
-    active_file_manager_screen: FileManagerScreen,
-    #[serde(skip)]
-    active_demo_manager_screen: DemoManagerScreen,
     /// Personal demos newest first, then external ones
     #[serde(skip)]
     active_demo_idx: usize,
@@ -330,22 +326,13 @@ fn render(state: &State, frame: &mut Frame) {
         Screen::SourceportPicker => render_sourceport_picker_screen(state, frame),
         Screen::FlatpakPicker => render_flatpak_picker_screen(state, frame),
         Screen::IwadPicker => render_iwad_picker_screen(state, frame),
-        Screen::FileManager => match state.active_file_manager_screen {
-            FileManagerScreen::Main => render_file_manager_screen(state, frame),
-            _ => render_file_browser_screen(state, frame),
-        },
-        Screen::DemoManager => match state.active_demo_manager_screen {
-            DemoManagerScreen::Main => render_demo_manager_screen(state, frame),
-            _ => render_file_browser_screen(state, frame),
-        },
+        Screen::FileManager => render_file_manager_screen(state, frame),
+        Screen::DemoManager => render_demo_manager_screen(state, frame),
         Screen::ProtonPicker => render_proton_picker_screen(state, frame),
         Screen::Warp => render_warp_screen(state, frame),
         Screen::About => render_about_screen(state, frame),
         Screen::Levelstat => render_levelstat_screen(state, frame),
-        Screen::SourceportFileBrowser
-        | Screen::IwadFileBrowser
-        | Screen::ScreenshotFolderBrowser
-        | Screen::DemoFolderBrowser => render_file_browser_screen(state, frame),
+        Screen::FileBrowser(target) => render_file_browser_screen(state, frame, target),
     }
 }
 
@@ -361,81 +348,8 @@ fn handle_event(event: &Event, mut state: &mut State, terminal: &mut DefaultTerm
         Screen::Warp => handle_warp_screen_event(event, state, terminal),
         Screen::About => handle_about_screen_event(event, state),
         Screen::Levelstat => handle_levelstat_screen_event(event, state),
-        Screen::SourceportFileBrowser
-        | Screen::IwadFileBrowser
-        | Screen::ScreenshotFolderBrowser
-        | Screen::DemoFolderBrowser => {
-            if let Event::Key(k) = event
-                && k.kind == KeyEventKind::Press
-            {
-                match k.code {
-                    KeyCode::Esc => {
-                        state.active_screen = match state.active_screen {
-                            Screen::SourceportFileBrowser => Screen::SourceportPicker,
-                            Screen::IwadFileBrowser => iwad_file_browser_back_screen(state),
-                            _ => Screen::Main,
-                        };
-                    }
-                    KeyCode::Delete if is_folder_browser(&state.active_screen) => {
-                        match state.active_screen {
-                            Screen::ScreenshotFolderBrowser => state.screenshot_folder.clear(),
-                            _ => state.demo_folder.clear(),
-                        }
-                        state.active_screen = Screen::Main;
-                    }
-                    KeyCode::Enter
-                        if path_input_is_valid(&state.file_explorer, &state.file_explorer_path) =>
-                    {
-                        if (is_folder_browser(&state.active_screen)
-                            || !try_open_folder(
-                                &mut state.file_explorer,
-                                &mut state.file_explorer_path,
-                            ))
-                            && let Some(path) = state
-                                .file_explorer
-                                .current()
-                                .map(|f| f.path.display().to_string())
-                        {
-                            match state.active_screen {
-                                Screen::SourceportFileBrowser => {
-                                    set_sourceport(state, Sourceport::Executable(path));
-                                }
-                                Screen::IwadFileBrowser => {
-                                    let active_profile =
-                                        &mut state.profiles[state.active_profile_idx];
-                                    active_profile.iwad = Some(path.clone());
-                                    refresh_profile(state, state.active_profile_idx);
-                                    state.last_iwad_path = Some(path);
-                                }
-                                Screen::ScreenshotFolderBrowser => {
-                                    state.screenshot_folder = path.clone();
-                                }
-                                Screen::DemoFolderBrowser => {
-                                    state.demo_folder = path.clone();
-                                }
-                                _ => {}
-                            }
-                            state.active_screen = Screen::Main;
-                        }
-                    }
-                    _ => {
-                        handle_file_explorer_event(
-                            &mut state.file_explorer,
-                            &mut state.file_explorer_path,
-                            event,
-                        );
-                    }
-                }
-            }
-        }
+        Screen::FileBrowser(target) => handle_file_browser_event(event, state, target),
     }
-}
-
-fn is_folder_browser(screen: &Screen) -> bool {
-    matches!(
-        screen,
-        Screen::ScreenshotFolderBrowser | Screen::DemoFolderBrowser
-    )
 }
 
 #[cfg(test)]

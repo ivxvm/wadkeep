@@ -1,3 +1,6 @@
+//! Browser for picking a file or a folder, for whichever part of the state needs one.
+
+use crossterm::event::{Event, KeyCode, KeyEventKind};
 use ratatui::{
     Frame,
     layout::{
@@ -6,16 +9,92 @@ use ratatui::{
     },
     widgets::FrameExt,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     State,
-    components::file_explorer::render_path_input,
+    components::file_explorer::{
+        cd_to_path_or_home, handle_file_explorer_event, path_input_is_valid, render_path_input,
+        try_open_folder,
+    },
     components::hints::{render_hints, split_off_hints},
-    is_folder_browser,
+    screens::Screen,
+    screens::demo_manager::{add_external_demo, replace_selected_demo},
+    screens::file_manager::{add_file, replace_selected_file},
+    screens::iwad_picker::set_iwad,
+    screens::sourceport_picker::set_sourceport,
+    sourceport::Sourceport,
 };
 
-pub fn render_file_browser_screen(state: &State, frame: &mut Frame) {
-    let select_hints: &[(&str, &str)] = if is_folder_browser(&state.active_screen) {
+/// What the picked path is for.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum BrowseTarget {
+    Sourceport,
+    Iwad,
+    AddFile,
+    /// The one selected in the file manager
+    ModifyFile,
+    AddDemo,
+    /// The external one selected in the demo manager
+    ModifyDemo,
+    ScreenshotFolder,
+    DemoFolder,
+}
+
+/// Folder targets take the selected folder itself and can be cleared; for the others, Enter
+/// opens folders.
+fn is_folder_target(target: BrowseTarget) -> bool {
+    matches!(
+        target,
+        BrowseTarget::ScreenshotFolder | BrowseTarget::DemoFolder
+    )
+}
+
+/// Starts at `start_path`, or at home if it's missing.
+pub fn open_file_browser(state: &mut State, target: BrowseTarget, start_path: Option<String>) {
+    cd_to_path_or_home(
+        &mut state.file_explorer,
+        &mut state.file_explorer_path,
+        start_path,
+    );
+    state.active_screen = Screen::FileBrowser(target);
+}
+
+/// Where Esc leads.
+fn back_screen(state: &State, target: BrowseTarget) -> Screen {
+    match target {
+        BrowseTarget::Sourceport => Screen::SourceportPicker,
+        // The picker is skipped without IWADs to pick from
+        BrowseTarget::Iwad if state.profile_iwads.is_empty() => Screen::Main,
+        BrowseTarget::Iwad => Screen::IwadPicker,
+        BrowseTarget::AddFile | BrowseTarget::ModifyFile => Screen::FileManager,
+        BrowseTarget::AddDemo | BrowseTarget::ModifyDemo => Screen::DemoManager,
+        BrowseTarget::ScreenshotFolder | BrowseTarget::DemoFolder => Screen::Main,
+    }
+}
+
+/// Also leaves the browser.
+fn apply_path(state: &mut State, target: BrowseTarget, path: String) {
+    match target {
+        BrowseTarget::Sourceport => set_sourceport(state, Sourceport::Executable(path)),
+        BrowseTarget::Iwad => set_iwad(state, path),
+        BrowseTarget::AddFile => add_file(state, path),
+        BrowseTarget::ModifyFile => replace_selected_file(state, path),
+        BrowseTarget::AddDemo => add_external_demo(state, path),
+        BrowseTarget::ModifyDemo => replace_selected_demo(state, path),
+        BrowseTarget::ScreenshotFolder => {
+            state.screenshot_folder = path;
+            state.active_screen = Screen::Main;
+        }
+        BrowseTarget::DemoFolder => {
+            state.demo_folder = path;
+            state.active_screen = Screen::Main;
+        }
+    }
+}
+
+pub fn render_file_browser_screen(state: &State, frame: &mut Frame, target: BrowseTarget) {
+    let select_hints: &[(&str, &str)] = if is_folder_target(target) {
         &[("Enter", "Select"), ("Del", "Clear")]
     } else {
         &[("Enter", "Select")]
@@ -38,6 +117,33 @@ pub fn render_file_browser_screen(state: &State, frame: &mut Frame) {
     );
     frame.render_widget_ref(state.file_explorer.widget(), explorer_area);
     render_hints(frame, hints_area, &state.theme, hints);
+}
+
+pub fn handle_file_browser_event(event: &Event, state: &mut State, target: BrowseTarget) {
+    let Event::Key(k) = event else { return };
+    if k.kind != KeyEventKind::Press {
+        return;
+    }
+    match k.code {
+        KeyCode::Esc => state.active_screen = back_screen(state, target),
+        KeyCode::Delete if is_folder_target(target) => apply_path(state, target, String::new()),
+        KeyCode::Enter if path_input_is_valid(&state.file_explorer, &state.file_explorer_path) => {
+            if !is_folder_target(target)
+                && try_open_folder(&mut state.file_explorer, &mut state.file_explorer_path)
+            {
+                return;
+            }
+            let selected = state.file_explorer.current();
+            if let Some(path) = selected.map(|f| f.path.display().to_string()) {
+                apply_path(state, target, path);
+            }
+        }
+        _ => handle_file_explorer_event(
+            &mut state.file_explorer,
+            &mut state.file_explorer_path,
+            event,
+        ),
+    }
 }
 
 #[cfg(test)]

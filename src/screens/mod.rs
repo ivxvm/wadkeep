@@ -12,6 +12,7 @@ pub mod proton_picker;
 pub mod sourceport_picker;
 pub mod warp_screen;
 
+use file_browser::BrowseTarget;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -19,16 +20,13 @@ pub enum Screen {
     #[default]
     Main,
     SourceportPicker,
-    SourceportFileBrowser,
     FlatpakPicker,
     IwadPicker,
-    IwadFileBrowser,
     FileManager,
-    ScreenshotFolderBrowser,
     DemoManager,
-    DemoFolderBrowser,
     Warp,
     Levelstat,
     ProtonPicker,
     About,
+    FileBrowser(BrowseTarget),
 }
