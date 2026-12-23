@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Profile folders, which hold saves and sourceport configs, are named after profile titles instead of ids and renamed along with them. Existing ones are renamed on the first start, after which earlier versions won't find them
 - A title is no longer refused or numbered because a screenshot or demo folder with that name exists. When renaming a profile, such a folder, unless empty, and the profile's old one are both left as they are
 - Deleted profiles are kept in the config as archived, and their folders are moved to `profiles/archive`. Screenshot and demo folders stay where they are. Restoring deleted profiles isn't available yet
+- CLI commands stop with an error if the config can't be read, instead of replacing it with a new one. The TUI still starts anew, but tells where the old config was moved, and doesn't start if it couldn't be moved
+
+### Fixed
+
+- Deleting or editing a file crashed if a further one was selected in another profile before
+- `wadkeep run` and `wadkeep cmd` ignored the complevel the WAD declares when recording
+- Files with an upper-case extension, such as `MOD.WAD`, weren't used for the profile's title, map list and level progress
+- Copying the commandline crashed without a clipboard available, such as over SSH
+- The TUI crashed if the config couldn't be saved
 
 ## [1.2.0] - 2026-12-22
 

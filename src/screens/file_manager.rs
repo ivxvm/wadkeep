@@ -27,6 +27,12 @@ pub enum FileManagerScreen {
     ModifyFile,
 }
 
+pub fn open_file_manager(state: &mut State) {
+    state.active_file_idx = 0;
+    state.active_file_manager_screen = FileManagerScreen::Main;
+    state.active_screen = Screen::FileManager;
+}
+
 pub fn render_file_manager_screen(state: &State, frame: &mut Frame) {
     let file_hints: &[(&str, &str)] = if state.profiles[state.active_profile_idx].files.is_empty() {
         &[("A", "Add")]
@@ -207,4 +213,42 @@ fn handle_file_manager_swap(state: &mut State, offset: i32) {
     active_profile.files.swap(state.active_file_idx, new_idx);
     refresh_profile(state, state.active_profile_idx);
     state.active_file_idx = new_idx;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::Profile;
+    use crossterm::event::KeyEvent;
+
+    fn press(state: &mut State, code: KeyCode) {
+        handle_file_manager_event(&Event::Key(KeyEvent::from(code)), state);
+    }
+
+    #[test]
+    fn selection_starts_over_for_another_profile() {
+        let with_files = |title: &str, files: &[&str]| Profile {
+            title: Some(title.into()),
+            files: files.iter().map(|f| f.to_string()).collect(),
+            ..Default::default()
+        };
+        let mut state = State {
+            profiles: vec![
+                with_files("Many", &["/g/a.wad", "/g/b.wad", "/g/c.wad"]),
+                with_files("One", &["/g/d.wad"]),
+            ],
+            ..Default::default()
+        };
+        open_file_manager(&mut state);
+        press(&mut state, KeyCode::Up);
+        assert_eq!(state.active_file_idx, 2);
+        press(&mut state, KeyCode::Esc);
+
+        state.active_profile_idx = 1;
+        open_file_manager(&mut state);
+        press(&mut state, KeyCode::Char('x'));
+        press(&mut state, KeyCode::Char('x'));
+        assert!(state.profiles[1].files.is_empty());
+        assert_eq!(state.profiles[0].files.len(), 3);
+    }
 }

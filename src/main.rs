@@ -1,5 +1,6 @@
 use arboard::Clipboard;
 use chrono::prelude::*;
+use color_eyre::eyre::WrapErr;
 use crossterm::event::{Event, KeyCode, KeyEventKind};
 use educe::Educe;
 use log::{info, warn};
@@ -98,7 +99,8 @@ struct State {
     extra_args_input: Option<TextInput>,
     #[serde(skip)]
     title_input: Option<TextInput>,
-    /// Why the profile couldn't be renamed or deleted, shown until the next key press
+    /// Why the profile couldn't be renamed or deleted, or the config loaded or saved, shown on
+    /// the main screen until the next key press
     #[serde(skip)]
     profile_error: Option<String>,
     /// Profiles whose titles don't contain it are hidden from the main screen
@@ -118,8 +120,9 @@ struct State {
     /// As last rendered
     #[serde(skip)]
     main_page_count: Cell<usize>,
+    /// Whether copying it just now worked, shown until the next event
     #[serde(skip)]
-    just_copied_commandline: bool,
+    commandline_copied: Option<bool>,
     /// Profiles' work dirs go here, beside the config file
     #[serde(skip)]
     profiles_dir: PathBuf,
@@ -222,7 +225,10 @@ fn main() -> color_eyre::Result<()> {
     info!("Using config {}", config_path.display());
     match command {
         Some(command) => {
-            let mut state = load_state(&config_path)?;
+            let mut state = load_state(&config_path).unwrap_or_else(|e| {
+                cli::print_error(&format!("{e:#}"));
+                std::process::exit(1);
+            });
             match cli::run_command(command, &mut state) {
                 Ok(true) => confy::store_path(&config_path, &state)?,
                 Ok(false) => {}
@@ -237,18 +243,10 @@ fn main() -> color_eyre::Result<()> {
     Ok(())
 }
 
-fn load_state(config_path: &Path) -> std::io::Result<State> {
-    let mut state: State = match confy::load_path(config_path) {
-        Ok(state) => state,
-        Err(_) => {
-            warn!("Failed to load config, backing up last config before initializing new");
-            let backup_file_name = format!("backup_{}.toml", Local::now().timestamp());
-            rename(config_path, config_path.with_file_name(backup_file_name)).unwrap_or_else(|e| {
-                warn!("Failed to backup last config: {}", e);
-            });
-            Default::default()
-        }
-    };
+/// Leaves a config that can't be loaded as it is.
+fn load_state(config_path: &Path) -> color_eyre::Result<State> {
+    let mut state: State = confy::load_path(config_path)
+        .wrap_err_with(|| format!("failed to load config {}", config_path.display()))?;
     state.active_profile_idx = state
         .active_profile_idx
         .min(state.profiles.len().saturating_sub(1));
@@ -265,8 +263,27 @@ fn load_state(config_path: &Path) -> std::io::Result<State> {
     Ok(state)
 }
 
-fn app(config_path: &Path) -> std::io::Result<()> {
+/// Starts anew if the config can't be loaded, keeping a backup of it. Fails without a backup,
+/// as saving would overwrite the config.
+fn load_state_or_reset(config_path: &Path) -> color_eyre::Result<State> {
+    let error = match load_state(config_path) {
+        Ok(state) => return Ok(state),
+        Err(e) => e,
+    };
+    warn!("{error:#}");
+    let backup_name = format!("backup_{}.toml", Local::now().timestamp());
+    if let Err(e) = rename(config_path, config_path.with_file_name(&backup_name)) {
+        warn!("Failed to back up config: {e}");
+        return Err(error);
+    }
+    info!("Moved config to {backup_name}, starting with a new one");
     let mut state = load_state(config_path)?;
+    state.profile_error = Some(format!("Config is unreadable, moved to {backup_name}"));
+    Ok(state)
+}
+
+fn app(config_path: &Path) -> color_eyre::Result<()> {
+    let mut state = load_state_or_reset(config_path)?;
     let mut terminal = init_terminal();
     state.should_exit = false;
     state.active_file_idx = 0;
@@ -286,17 +303,21 @@ fn app(config_path: &Path) -> std::io::Result<()> {
             .file_explorer
             .set_theme(get_file_explorer_theme(&state.theme));
         terminal.draw(|frame| render(&state, frame))?;
-        state.just_copied_commandline = false;
+        state.commandline_copied = None;
         handle_event(&crossterm::event::read()?, &mut state, &mut terminal);
         // Only on the main screen, as other screens keep editing the profile they opened with
         if matches!(state.active_screen, Screen::Main) {
             select_visible_profile(&mut state);
         }
-        confy::store_path(config_path, &state).unwrap();
+        let saved = confy::store_path(config_path, &state);
         if state.should_exit {
             info!("Exiting wadkeep");
             restore_terminal();
-            break Ok(());
+            break saved.wrap_err("failed to save config");
+        }
+        if let Err(e) = saved {
+            warn!("Failed to save config: {e}");
+            state.profile_error = Some(format!("Changes aren't saved: {e}"));
         }
     }
 }
@@ -415,4 +436,30 @@ fn is_folder_browser(screen: &Screen) -> bool {
         screen,
         Screen::ScreenshotFolderBrowser | Screen::DemoFolderBrowser
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn unreadable_config_is_backed_up_only_on_reset() {
+        let dir = std::env::temp_dir().join(format!("wadkeep-config-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.toml");
+        fs::write(&config, "profiles = [").unwrap();
+
+        assert!(load_state(&config).is_err());
+        assert_eq!(fs::read_to_string(&config).unwrap(), "profiles = [");
+
+        let state = load_state_or_reset(&config).unwrap();
+        assert!(state.profiles.is_empty() && state.profile_error.is_some());
+        let backup = (fs::read_dir(&dir).unwrap().flatten())
+            .find(|e| e.file_name().to_string_lossy().starts_with("backup_"))
+            .unwrap();
+        assert_eq!(fs::read_to_string(backup.path()).unwrap(), "profiles = [");
+        assert!(load_state(&config).is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

@@ -30,6 +30,7 @@ use crate::{
         edit_extra_args, handle_extra_args_key, render_commandline,
     },
     screens::demo_manager::open_demo_manager,
+    screens::file_manager::open_file_manager,
     screens::iwad_picker::open_iwad_picker,
     screens::levelstat_screen::{levelstat_lines, open_levelstat_screen},
     screens::main_layout::{MainLayout, SECTION_CHROME, paginate_sections},
@@ -779,7 +780,7 @@ pub fn handle_main_screen_event(
                         open_iwad_picker(state);
                     }
                     KeyCode::Char('3') if has_active_profile => {
-                        state.active_screen = Screen::FileManager;
+                        open_file_manager(state);
                     }
                     KeyCode::Char('e') if has_active_profile => {
                         edit_extra_args(state);

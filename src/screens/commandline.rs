@@ -2,6 +2,7 @@
 
 use arboard::Clipboard;
 use crossterm::event::KeyEvent;
+use log::warn;
 use ratatui::{
     Frame,
     layout::Rect,
@@ -61,11 +62,12 @@ pub fn render_commandline(
     } else {
         &[("E", "Extra"), ("C", "Copy")]
     };
-    let copied_status = state.just_copied_commandline.then(|| {
-        let span = " Copied! "
-            .set_style(state.theme.option_primary)
-            .bg(state.theme.hint_bg);
-        ("C", span)
+    let copied_status = state.commandline_copied.map(|copied| {
+        let (text, style) = match copied {
+            true => (" Copied! ", state.theme.option_primary),
+            false => (" Copying failed ", state.theme.file_error),
+        };
+        ("C", text.set_style(style).bg(state.theme.hint_bg))
     });
     let commandline_block = Block::bordered()
         .border_style(state.theme.block_border)
@@ -115,10 +117,17 @@ pub fn handle_extra_args_key(key: &KeyEvent, state: &mut State) {
 }
 
 pub fn copy_commandline(state: &mut State, cmd: &Command) {
-    state.just_copied_commandline = true;
-    state
-        .clipboard
-        .get_or_insert_with(|| Clipboard::new().unwrap())
-        .set_text(format!("{cmd:?}"))
-        .unwrap();
+    let clipboard = match state.clipboard.take() {
+        Some(clipboard) => Ok(clipboard),
+        None => Clipboard::new(),
+    };
+    let result = clipboard.and_then(|mut clipboard| {
+        clipboard.set_text(format!("{cmd:?}"))?;
+        Ok(clipboard)
+    });
+    state.commandline_copied = Some(result.is_ok());
+    match result {
+        Ok(clipboard) => state.clipboard = Some(clipboard),
+        Err(e) => warn!("Failed to copy commandline: {e}"),
+    }
 }

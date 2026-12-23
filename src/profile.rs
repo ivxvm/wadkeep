@@ -16,6 +16,7 @@ use crate::{
     },
     demos::{Demo, RECORD_NAME},
     levelstat::{LevelstatSession, levelstat_map},
+    maptexts::is_wad,
     sourceport::{Longtics, Sourceport},
     warp::{DEFAULT_SKILL, WarpOptions, is_map_lump, read_wad_maps, wad_maps, warp_args},
 };
@@ -618,13 +619,13 @@ fn find_primary_game_file(paths: &[String]) -> (Option<String>, Option<Wad>) {
     for path in paths {
         let p = Path::new(&path);
         if let (Some(ext), Some(name)) = (p.extension(), p.file_stem()) {
-            if ext == "wad" {
+            if is_wad(path) {
                 if let Ok(wad) = Wad::from_path_mapped(p)
                     && wad.lumps().iter().any(|l| is_map_lump(l.name()))
                 {
                     return (Some(path.clone()), Some(wad));
                 }
-            } else if ext == "pk3" && name != "brightmaps" && name != "lights" {
+            } else if ext.eq_ignore_ascii_case("pk3") && name != "brightmaps" && name != "lights" {
                 return (Some(path.clone()), None);
             }
         }
@@ -860,6 +861,33 @@ mod tests {
                 assert_eq!(args, expected, "{port} {complevel:?} {longtics:?}");
             }
         }
+    }
+
+    #[test]
+    fn primary_file_extension_ignores_case() {
+        let dir = std::env::temp_dir().join(format!("wadkeep-primary-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wad = dir.join("MOD.WAD").display().to_string();
+        let mut bytes = b"PWAD".to_vec();
+        bytes.extend(1u32.to_le_bytes()); // Lump count
+        bytes.extend(12u32.to_le_bytes()); // Directory offset
+        bytes.extend([0; 8]); // Empty lump
+        bytes.extend(b"MAP07\0\0\0");
+        std::fs::write(&wad, bytes).unwrap();
+
+        let mut profile = Profile {
+            files: vec!["/g/patch.deh".into(), wad.clone()],
+            ..Default::default()
+        };
+        profile.invalidate();
+        assert_eq!(profile.primary_file, Some(wad));
+        assert_eq!(profile.maps, ["MAP07"]);
+        let pk3 = "/g/MOD.PK3".to_string();
+        assert_eq!(
+            find_primary_game_file(std::slice::from_ref(&pk3)).0,
+            Some(pk3)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

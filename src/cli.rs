@@ -507,6 +507,7 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
             if state.profiles[idx].ignores_protonpath() {
                 print_warning(IGNORED_PROTON_WARNING);
             }
+            load_profile_files(state, idx); // finds the WAD's complevel
             play_profile(state, idx, Run::Play)?;
             Ok(true)
         }
@@ -546,7 +547,9 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
             }
         }
         Command::Cmd { query, extra: None } => {
-            let profile = &state.profiles[find_profile_or_selected(state, query)?];
+            let idx = find_profile_or_selected(state, query)?;
+            load_profile_files(state, idx); // finds the WAD's complevel
+            let profile = &state.profiles[idx];
             let launch = Launch::Play {
                 record: profile.recording,
                 warp: None,
