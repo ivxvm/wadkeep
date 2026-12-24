@@ -4,11 +4,18 @@ use ratatui::{
         Constraint::{Fill, Length},
         Layout, Rect,
     },
-    style::Stylize,
+    style::{Styled, Stylize},
     text::{Line, Span, Text},
 };
 
 use crate::theme::Theme;
+
+/// Takes the place of hints.
+pub fn render_error(frame: &mut Frame, area: Rect, theme: &Theme, error: &str) {
+    let style = theme.file_error.bg(theme.hint_bg);
+    let line = Line::from(format!(" {error} ").set_style(style));
+    frame.render_widget(line.centered(), area);
+}
 
 pub fn hint_spans<'a>(theme: &Theme, key: &str, label: &str) -> [Span<'a>; 2] {
     [

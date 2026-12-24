@@ -16,7 +16,7 @@ use crate::{
     State,
     archive::archive_profile,
     components::confirmation::{Confirmation, render_confirmation},
-    components::hints::{border_hints, hint_spans, render_hints, split_off_hints},
+    components::hints::{border_hints, hint_spans, render_error, render_hints, split_off_hints},
     components::text_input::{TEXT_INPUT_HINTS, TextInput, TextInputAction},
     helpers::{cycle, ellipsize_path, format_playtime, wrap_index_offset},
     launch::{Run, run_active_profile, run_active_profile_setup},
@@ -107,11 +107,7 @@ pub fn render_main_screen(state: &State, frame: &mut Frame) {
         (Some(confirmation), _) => {
             render_confirmation(frame, hints_area, &state.theme, confirmation)
         }
-        (None, Some(error)) => {
-            let style = state.theme.file_error.bg(state.theme.hint_bg);
-            let line = Line::from(format!(" {error} ").set_style(style));
-            frame.render_widget(line.centered(), hints_area);
-        }
+        (None, Some(error)) => render_error(frame, hints_area, &state.theme, error),
         (None, None) => render_hints(frame, hints_area, &state.theme, &hints),
     }
 

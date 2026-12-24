@@ -2,20 +2,16 @@ use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use log::{info, warn};
 use ratatui::{
     DefaultTerminal, Frame,
-    layout::{
-        Constraint::{Fill, Length},
-        Layout,
-    },
     style::Styled,
     text::Line,
     widgets::{Block, Padding},
 };
-use std::{fs, path::Path};
+use std::{fs, io, path::Path};
 
 use crate::{
     State,
     components::confirmation::{Confirmation, render_confirmation},
-    components::hints::{render_hints, split_off_hints},
+    components::hints::{render_error, render_hints, split_off_hints},
     components::sectioned_list::{ITEM_CHROME, Item, UNSELECTABLE, render_sectioned_list},
     components::text_input::{TextInput, TextInputAction},
     demos::{delete_demo_files, rename_demo},
@@ -110,41 +106,37 @@ pub fn render_demo_manager_screen(state: &State, frame: &mut Frame) {
     } else if state.pending_confirmation.is_some() {
         vec![]
     } else {
-        let edit_hints: &[(&str, &str)] = match selected {
-            Some(DemoRow::Personal(_)) => &[("E", "Rename"), ("X", "Delete")],
-            _ => &[("E", "Edit"), ("X", "Delete")],
-        };
         let mut hints: Vec<&[(&str, &str)]> = vec![&[("Up/Down, J/K, Tab", "Navigate")]];
-        if has_demos {
-            hints.push(&[("Enter", "Play")]);
-        }
-        hints.push(&[("A", "Add External")]);
-        if has_demos {
-            hints.push(edit_hints);
+        match selected {
+            Some(DemoRow::Personal(_)) => {
+                hints.push(&[("Enter", "Play"), ("Space", "Rename")]);
+                hints.push(&[("A", "Add"), ("X", "Delete")]);
+            }
+            Some(DemoRow::External(_)) => {
+                hints.push(&[("Enter", "Play")]);
+                hints.push(&[("A", "Add"), ("E", "Edit"), ("X", "Delete")]);
+            }
+            None => hints.push(&[("A", "Add")]),
         }
         hints.push(&[("Esc, Q", "Back")]);
         hints
     };
     let [main_area, hints_area] = split_off_hints(frame.area(), &hints);
-    match state.pending_confirmation {
-        Some(confirmation) => render_confirmation(frame, hints_area, &state.theme, confirmation),
-        None => render_hints(frame, hints_area, &state.theme, &hints),
-    }
-    let (list_area, rename_area) = match state.demo_rename_input {
-        Some(_) => {
-            let [list, rename] = Layout::vertical([Fill(1), Length(3)]).areas(main_area);
-            (list, Some(rename))
+    match (state.pending_confirmation, &state.demo_rename_error) {
+        (Some(confirmation), _) => {
+            render_confirmation(frame, hints_area, &state.theme, confirmation)
         }
-        None => (main_area, None),
-    };
+        (None, Some(error)) => render_error(frame, hints_area, &state.theme, error),
+        (None, None) => render_hints(frame, hints_area, &state.theme, &hints),
+    }
 
     if !has_demos {
         let block = Block::bordered()
             .border_style(state.theme.block_border)
             .padding(Padding::uniform(1))
             .title(" Demos ".set_style(state.theme.block_header));
-        let inner_area = block.inner(list_area);
-        frame.render_widget(block, list_area);
+        let inner_area = block.inner(main_area);
+        frame.render_widget(block, main_area);
         frame.render_widget(
             "No demos: record them with R on the main screen, or add external ones with A"
                 .set_style(state.theme.placeholder),
@@ -152,7 +144,7 @@ pub fn render_demo_manager_screen(state: &State, frame: &mut Frame) {
         );
         return;
     }
-    let path_width = (list_area.width as usize).saturating_sub(ITEM_CHROME);
+    let path_width = (main_area.width as usize).saturating_sub(ITEM_CHROME);
     let file_style = |path: &str, style| {
         if fs::exists(path).unwrap_or(false) {
             style
@@ -163,14 +155,19 @@ pub fn render_demo_manager_screen(state: &State, frame: &mut Frame) {
     let gap = |i: usize| (i > 0).then(|| (UNSELECTABLE, Line::default()));
     let personal_items: Vec<Item> = (profile.personal_demos.iter().rev().enumerate())
         .flat_map(|(i, demo)| {
-            let mut spans = vec![
-                demo.stem()
-                    .to_string()
-                    .set_style(file_style(&demo.path, state.theme.file_primary)),
-            ];
-            if !demo.has_default_name() {
-                let recorded_at = demo.recorded_at.format(DATE_FORMAT);
-                spans.push(format!(" ({recorded_at})").set_style(state.theme.proton_annotation));
+            let mut spans = Vec::new();
+            // The rename input is drawn over its row
+            if state.demo_rename_input.is_none() || i != state.active_demo_idx {
+                spans.push(
+                    demo.stem()
+                        .to_string()
+                        .set_style(file_style(&demo.path, state.theme.file_primary)),
+                );
+                if !demo.has_default_name() {
+                    let recorded_at = demo.recorded_at.format(DATE_FORMAT);
+                    spans
+                        .push(format!(" ({recorded_at})").set_style(state.theme.proton_annotation));
+                }
             }
             let levelstat_lines: Vec<Line> = match profile.demo_levelstat(demo) {
                 Some([]) => {
@@ -198,9 +195,9 @@ pub fn render_demo_manager_screen(state: &State, frame: &mut Frame) {
                 .chain([(personal_count + i, Line::from(line))])
         })
         .collect();
-    render_sectioned_list(
+    let selected_area = render_sectioned_list(
         frame,
-        list_area,
+        main_area,
         &state.theme,
         vec![
             ("Personal demos", personal_items),
@@ -209,14 +206,8 @@ pub fn render_demo_manager_screen(state: &State, frame: &mut Frame) {
         state.active_demo_idx,
     );
 
-    if let (Some(input), Some(rename_area)) = (&state.demo_rename_input, rename_area) {
-        let block = Block::bordered()
-            .border_style(state.theme.block_border)
-            .padding(Padding::horizontal(1))
-            .title(" Rename ".set_style(state.theme.block_header));
-        let inner_area = block.inner(rename_area);
-        frame.render_widget(block, rename_area);
-        input.render(frame, inner_area, &[], state.theme.option_primary, true);
+    if let (Some(input), Some(input_area)) = (&state.demo_rename_input, selected_area) {
+        input.render(frame, input_area, &[], state.theme.profile_primary, true);
     }
 }
 
@@ -225,6 +216,7 @@ pub fn handle_demo_manager_event(event: &Event, state: &mut State, terminal: &mu
     if k.kind != KeyEventKind::Press {
         return;
     }
+    state.demo_rename_error = None;
     let profile = &mut state.profiles[state.active_profile_idx];
     let selected = DemoRow::at(profile, state.active_demo_idx);
     if let Some(input) = state.demo_rename_input.as_mut() {
@@ -237,7 +229,11 @@ pub fn handle_demo_manager_event(event: &Event, state: &mut State, terminal: &mu
                             info!("Renamed demo {:?} to {path:?}", demo.path);
                             demo.path = path;
                         }
-                        Err(e) => warn!("Failed to rename demo {:?}: {e}", demo.path),
+                        Err(e) => {
+                            warn!("Failed to rename demo {:?}: {e}", demo.path);
+                            state.demo_rename_error = Some(rename_error(&e, input.value()));
+                            return;
+                        }
                     }
                 }
                 state.demo_rename_input = None;
@@ -280,21 +276,31 @@ pub fn handle_demo_manager_event(event: &Event, state: &mut State, terminal: &mu
                 (profile.external_demos.last().cloned()).or_else(|| state.last_demo_path.clone());
             open_file_browser(state, BrowseTarget::AddDemo, start);
         }
-        KeyCode::Char('e') => match selected {
-            Some(DemoRow::Personal(i)) => {
+        KeyCode::Char(' ') => {
+            if let Some(DemoRow::Personal(i)) = selected {
                 let stem = profile.personal_demos[i].stem().to_string();
                 state.demo_rename_input = Some(TextInput::new(stem));
             }
-            Some(DemoRow::External(i)) => {
+        }
+        KeyCode::Char('e') => {
+            if let Some(DemoRow::External(i)) = selected {
                 let path = profile.external_demos[i].clone();
                 open_file_browser(state, BrowseTarget::ModifyDemo, Some(path));
             }
-            None => {}
-        },
+        }
         KeyCode::Char('x') if selected.is_some() => {
             state.pending_confirmation = Some(Confirmation::Delete);
         }
         _ => {}
+    }
+}
+
+fn rename_error(e: &io::Error, stem: &str) -> String {
+    let stem = stem.trim();
+    match e.kind() {
+        io::ErrorKind::InvalidInput => format!("`{stem}` can't be used as a file name"),
+        io::ErrorKind::AlreadyExists => format!("Demo `{stem}` already exists"),
+        _ => format!("Failed to rename the demo: {e}"),
     }
 }
 
@@ -313,5 +319,85 @@ fn delete_demo(profile: &mut Profile, row: DemoRow) {
         DemoRow::External(i) => {
             profile.external_demos.remove(i);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Local;
+    use crossterm::event::KeyEvent;
+    use ratatui::{
+        Terminal, TerminalOptions, Viewport,
+        backend::{CrosstermBackend, TestBackend},
+        layout::Rect,
+    };
+
+    use super::*;
+    use crate::demos::Demo;
+
+    #[test]
+    fn rename_input_takes_the_place_of_the_demo() {
+        let demo = |path: &str| Demo {
+            path: path.into(),
+            recorded_at: Local::now(),
+            levelstat: None,
+        };
+        let state = State {
+            profiles: vec![Profile {
+                personal_demos: vec![demo("/d/older.lmp"), demo("/d/newer.lmp")],
+                ..Default::default()
+            }],
+            active_demo_idx: 1,
+            demo_rename_input: Some(TextInput::new("edited")),
+            ..Default::default()
+        };
+        for (width, height) in [(80, 20), (1, 1), (5, 4)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            (terminal.draw(|f| render_demo_manager_screen(&state, f))).unwrap();
+            if width == 80 {
+                let screen = terminal.backend().to_string();
+                assert!(screen.contains("│ > edited  "), "{screen}");
+                assert!(screen.contains("│   newer ("), "{screen}");
+                assert!(!screen.contains("older"), "{screen}");
+            }
+        }
+    }
+
+    #[test]
+    fn failed_rename_keeps_the_input_and_shows_the_error() {
+        let mut state = State {
+            profiles: vec![Profile {
+                personal_demos: vec![Demo {
+                    path: "/d/mine.lmp".into(),
+                    recorded_at: Local::now(),
+                    levelstat: None,
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let viewport = Viewport::Fixed(Rect::new(0, 0, 80, 24));
+        let backend = CrosstermBackend::new(std::io::stdout());
+        let mut unused = Terminal::with_options(backend, TerminalOptions { viewport }).unwrap();
+        let mut press = |state: &mut State, code: KeyCode| {
+            let event = Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+            handle_demo_manager_event(&event, state, &mut unused);
+        };
+        for code in [KeyCode::Char(' '), KeyCode::Char('/'), KeyCode::Enter] {
+            press(&mut state, code);
+        }
+        assert_eq!(state.demo_rename_input.as_ref().unwrap().value(), "mine/");
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        (terminal.draw(|f| render_demo_manager_screen(&state, f))).unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(
+            screen.contains("`mine/` can't be used as a file name"),
+            "{screen}"
+        );
+
+        press(&mut state, KeyCode::Backspace);
+        assert!(state.demo_rename_error.is_none());
+        press(&mut state, KeyCode::Enter);
+        assert!(state.demo_rename_input.is_none());
     }
 }

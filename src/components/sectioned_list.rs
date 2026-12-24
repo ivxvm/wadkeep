@@ -1,6 +1,9 @@
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{
+        Constraint::{Fill, Length},
+        Layout, Rect,
+    },
     style::Styled,
     text::Line,
     widgets::{Block, Padding, Widget},
@@ -25,16 +28,17 @@ enum Row<'a> {
 
 /// Renders sections as one bordered block: the first section's label is the block title,
 /// the rest become dividers. Empty sections are skipped.
+/// Returns the area of the selected item's text, if it's on screen.
 pub fn render_sectioned_list(
     frame: &mut Frame,
     area: Rect,
     theme: &Theme,
     sections: Vec<(&str, Vec<Item>)>,
     selected: usize,
-) {
+) -> Option<Rect> {
     let mut sections = sections.into_iter().filter(|(_, items)| !items.is_empty());
     let Some((title, first_items)) = sections.next() else {
-        return;
+        return None;
     };
     let mut rows = vec![Row::Blank];
     rows.extend(first_items.into_iter().map(|(i, l)| Row::Item(i, l)));
@@ -66,6 +70,7 @@ pub fn render_sectioned_list(
         .saturating_sub(height)
         .min(selected_row)
         .min(rows.len().saturating_sub(height));
+    let mut selected_area = None;
     let buf = frame.buffer_mut();
     for (y, row) in (inner.y..inner.bottom()).zip(rows.iter().skip(offset)) {
         match row {
@@ -85,15 +90,19 @@ pub fn render_sectioned_list(
                 let row_area = Rect::new(inner.x, y, inner.width, 1);
                 let is_selected = *i == selected;
                 let mut line = line.clone();
-                line.spans
-                    .insert(0, if is_selected { "> " } else { "  " }.into());
+                let marker = if is_selected { "> " } else { "  " };
+                line.spans.insert(0, marker.into());
                 line.render(row_area, buf);
                 if is_selected {
                     buf.set_style(row_area, theme.profile_primary);
+                    let [_, text_area] = row_area
+                        .layout(&Layout::horizontal([Length(marker.len() as u16), Fill(1)]));
+                    selected_area = Some(text_area);
                 }
             }
         }
     }
+    selected_area
 }
 
 /// " (N use[s])" suffix, or None when unused.

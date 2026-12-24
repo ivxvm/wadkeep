@@ -74,6 +74,9 @@ struct State {
     active_demo_idx: usize,
     #[serde(skip)]
     demo_rename_input: Option<TextInput>,
+    /// Shown in place of the hints until the next key press
+    #[serde(skip)]
+    demo_rename_error: Option<String>,
     /// Read as the warp screen opens
     #[serde(skip)]
     warp_maps: Vec<String>,

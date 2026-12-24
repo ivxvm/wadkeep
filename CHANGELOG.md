@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - New demos in which no level was finished get an "X" at the end of their name, with sourceports that support levelstat
 
+### Changed
+
+- Demos are renamed with Space instead of E, in place in the list, like profiles. If renaming fails, the error is shown and the name can be corrected
+
 ### Fixed
 
 - With several demos recorded in one session, each was saved and shown with the levelstat of the whole session. New ones only get the levels finished in them
