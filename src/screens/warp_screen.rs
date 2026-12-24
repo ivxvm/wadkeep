@@ -48,10 +48,8 @@ pub fn open_warp_screen(state: &mut State) {
     let has_episodes = has_episodes(&maps);
     let personal_demos = profile.personal_demos.iter().map(|demo| {
         let mut maps = demo_maps(Path::new(&demo.path), has_episodes);
-        let sessions = profile.levelstats.iter();
         maps.extend(
-            (sessions.filter(|s| s.started_at == demo.recorded_at))
-                .flat_map(|s| &s.lines)
+            (profile.demo_levelstat(demo).unwrap_or_default().iter())
                 .filter_map(|l| levelstat_map(l))
                 .map(String::from),
         );
@@ -660,6 +658,7 @@ mod tests {
         profile.personal_demos = vec![Demo {
             path: "/d/mine.lmp".into(),
             recorded_at: Local::now(),
+            levelstat: None,
         }];
         profile.external_demos = vec!["/d/theirs.lmp".into(), "/d/other.lmp".into()];
         profile.warp.input = "2".into();

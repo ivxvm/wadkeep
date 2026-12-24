@@ -17,6 +17,8 @@ const DEMO_EXTENSION: &str = "lmp";
 pub const RECORD_NAME: &str = "demo";
 /// No `:` in the time: Win32 rejects it in file names, so ports under Proton couldn't open the demo.
 const DEMO_DATE_FORMAT: &str = "%-d %b %Y, %H-%M-%S";
+/// Ends the name of a demo in which no level was finished.
+pub const UNFINISHED_SUFFIX: &str = " X";
 
 /// `demo.lmp`, or `demo-00000.lmp` and on from Woof-family ports, which start a new demo
 /// whenever the level is reloaded rather than overwrite the last one.
@@ -30,6 +32,10 @@ pub struct Demo {
     /// Same as the `started_at` of the session's levelstat, which is how the two are linked;
     /// shared by all demos recorded in one session
     pub recorded_at: DateTime<Local>,
+    /// Levelstat lines of the levels finished in this demo; `None` if only those of its whole
+    /// session are known
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub levelstat: Option<Vec<String>>,
 }
 
 impl Demo {
@@ -40,7 +46,8 @@ impl Demo {
             .unwrap_or(&self.path)
     }
 
-    /// Named after `recorded_at`, with or without an attempt number and a ` (n)` dedup suffix.
+    /// Named after `recorded_at`, with or without an attempt number, `UNFINISHED_SUFFIX`
+    /// and a ` (n)` dedup suffix.
     pub fn has_default_name(&self) -> bool {
         let is_number = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
         let Some(rest) = self.stem().strip_prefix(&demo_name(self.recorded_at)) else {
@@ -56,6 +63,7 @@ impl Demo {
             }
             None => rest,
         };
+        let rest = rest.strip_prefix(UNFINISHED_SUFFIX).unwrap_or(rest);
         rest.is_empty()
             || (rest.strip_prefix(" (").and_then(|r| r.strip_suffix(')'))).is_some_and(is_number)
     }
@@ -81,6 +89,22 @@ pub fn recorded_demos(work_dir: &Path) -> Vec<(PathBuf, DateTime<Local>)> {
         .collect();
     demos.sort_by(|(a_path, a_time), (b_path, b_time)| (a_time, a_path).cmp(&(b_time, b_path)));
     demos
+}
+
+/// Levelstat `lines` of the levels finished in each of a session's demos. Ports write a demo
+/// when its recording ends, so a level belongs to the first demo modified since its finish.
+pub fn split_levelstat(
+    lines: &[String],
+    finish_times: &[DateTime<Local>],
+    demos: &[(PathBuf, DateTime<Local>)],
+) -> Vec<Vec<String>> {
+    let mut split = vec![Vec::new(); demos.len()];
+    for (line, finished) in lines.iter().zip(finish_times) {
+        if let Some(i) = demos.iter().position(|(_, modified)| modified >= finished) {
+            split[i].push(line.clone());
+        }
+    }
+    split
 }
 
 /// Moves `path` into `dir` as `stem.lmp`, or `stem (2).lmp` and on if that's taken.
@@ -267,16 +291,24 @@ mod tests {
         let demo = |path: &Path| Demo {
             path: path.display().to_string(),
             recorded_at,
+            levelstat: None,
         };
         assert!(demo(&first).has_default_name());
         assert!(demo(&taken).has_default_name());
-        for default in ["18 Dec 2026, 14-03-22", "18 Dec 2026, 14-03-22 (3)"] {
+        for default in [
+            "18 Dec 2026, 14-03-22",
+            "18 Dec 2026, 14-03-22 (3)",
+            "18 Dec 2026, 14-03-22 X",
+            "18 Dec 2026, 14-03-22, attempt 12 X",
+            "18 Dec 2026, 14-03-22, attempt 1 X (2)",
+        ] {
             assert!(demo(&target_dir.join(format!("{default}.lmp"))).has_default_name());
         }
         for custom in [
             "18 Dec 2026, 14-03-22, attempt x",
             "18 Dec 2026, 14-03-22, attempt 1 (x)",
             "18 Dec 2026, 14-03-22 best",
+            "18 Dec 2026, 14-03-22 X best",
         ] {
             assert!(!demo(&target_dir.join(format!("{custom}.lmp"))).has_default_name());
         }
@@ -301,6 +333,22 @@ mod tests {
         assert!(!target_dir.join("MAP01 UV-Max.lmp").exists());
         assert!(!target_dir.join("MAP01 UV-Max.txt").exists());
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn splits_levelstat_between_demos() {
+        let at = |minute| Local.with_ymd_and_hms(2026, 12, 18, 14, minute, 0).unwrap();
+        let demos = [5, 10, 15, 20].map(|minute| (PathBuf::new(), at(minute)));
+        let split = |finishes: &[(&str, u32)]| {
+            let lines: Vec<String> = finishes.iter().map(|(l, _)| l.to_string()).collect();
+            let times: Vec<_> = finishes.iter().map(|(_, minute)| at(*minute)).collect();
+            split_levelstat(&lines, &times, &demos)
+        };
+        assert_eq!(
+            split(&[("MAP01", 7), ("MAP02", 9), ("MAP03", 20), ("MAP04", 21)]),
+            [vec![], vec!["MAP01", "MAP02"], vec![], vec!["MAP03"]]
+        );
+        assert_eq!(split(&[]), vec![Vec::<String>::new(); 4]);
     }
 
     #[test]

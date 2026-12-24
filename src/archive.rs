@@ -82,6 +82,7 @@ mod tests {
                 .map(|path| Demo {
                     path: path.display().to_string(),
                     recorded_at: Local::now(),
+                    levelstat: None,
                 })
                 .into(),
             ..Default::default()

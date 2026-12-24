@@ -466,6 +466,15 @@ impl Profile {
             .any(|s| s.started_at == demo.recorded_at)
     }
 
+    /// Levelstat lines of `demo`, or of its whole session if its own aren't known.
+    pub fn demo_levelstat<'a>(&'a self, demo: &'a Demo) -> Option<&'a [String]> {
+        demo.levelstat.as_deref().or_else(|| {
+            let mut sessions = self.levelstats.iter();
+            let session = sessions.find(|s| s.started_at == demo.recorded_at)?;
+            Some(&session.lines)
+        })
+    }
+
     /// Completed and total levels, `None` if either can't be known.
     pub fn level_progress(&self) -> Option<(usize, usize)> {
         if self.maps.is_empty() || (!self.supports_levelstat() && self.levelstats.is_empty()) {

@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- New demos in which no level was finished get an "X" at the end of their name, with sourceports that support levelstat
+
+### Fixed
+
+- With several demos recorded in one session, each was saved and shown with the levelstat of the whole session. New ones only get the levels finished in them
+
 ## [1.3.0] - 2026-12-23
 
 ### Added

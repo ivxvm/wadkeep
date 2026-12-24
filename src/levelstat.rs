@@ -44,6 +44,25 @@ pub fn read_levelstat(
     Ok((!lines.is_empty()).then_some(LevelstatSession { started_at, lines }))
 }
 
+/// Extends `finish_times` with when levels newly listed in the levelstat were finished. Ports
+/// write it at each finish, so that's its modified time, if called often enough to see them all.
+pub fn note_finish_times(work_dir: &Path, finish_times: &mut Vec<DateTime<Local>>) {
+    let modified = || {
+        let metadata = fs::metadata(work_dir.join(LEVELSTAT_FILE)).ok()?;
+        metadata.modified().ok()
+    };
+    let Some(time) = modified() else {
+        return;
+    };
+    let Ok(Some(session)) = read_levelstat(work_dir, time.into()) else {
+        return;
+    };
+    // Otherwise written while being read, leaving it unclear which lines the time is of
+    if modified() == Some(time) && session.lines.len() > finish_times.len() {
+        finish_times.resize(session.lines.len(), time.into());
+    }
+}
+
 /// The map a levelstat line is about. Ports add an "s" to its name after a secret exit.
 pub fn levelstat_map(line: &str) -> Option<&str> {
     let captures = LINE_MAP_REGEX.captures(line)?;
@@ -93,6 +112,33 @@ mod tests {
         clear_levelstat(&dir).unwrap();
         clear_levelstat(&dir).unwrap();
         assert!(read_levelstat(&dir, now).unwrap().is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn notes_finish_times() {
+        let dir = std::env::temp_dir().join(format!("wadkeep-finishes-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let at = |minute| Local.with_ymd_and_hms(2026, 12, 18, 14, minute, 0).unwrap();
+        let write = |text: &str, minute| {
+            fs::write(dir.join(LEVELSTAT_FILE), text).unwrap();
+            let mut options = fs::File::options();
+            let file = options.append(true).open(dir.join(LEVELSTAT_FILE));
+            file.unwrap().set_modified(at(minute).into()).unwrap();
+        };
+        let mut times = Vec::new();
+        note_finish_times(&dir, &mut times);
+        assert!(times.is_empty());
+        write("MAP01\n", 1);
+        note_finish_times(&dir, &mut times);
+        note_finish_times(&dir, &mut times);
+        assert_eq!(times, [at(1)]);
+        // Rewritten whole by dsda-doom, so it can be seen empty
+        write("", 5);
+        note_finish_times(&dir, &mut times);
+        write("MAP01\r\nMAP02\r\n", 5);
+        note_finish_times(&dir, &mut times);
+        assert_eq!(times, [at(1), at(5)]);
         fs::remove_dir_all(dir).ok();
     }
 

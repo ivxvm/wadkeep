@@ -356,6 +356,7 @@ mod tests {
         state.profiles[0].personal_demos.push(Demo {
             path: demo("Doom"),
             recorded_at: Local::now(),
+            levelstat: None,
         });
         state.profiles[0].external_demos = vec!["/other/Doom/c.lmp".into()];
         state.profiles[1].external_demos = vec![demo("Doom")];

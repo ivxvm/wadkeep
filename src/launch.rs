@@ -4,17 +4,22 @@ use chrono::prelude::*;
 use log::{error, info, warn};
 use ratatui::DefaultTerminal;
 use std::{
-    fs,
+    fs, io,
     ops::Add,
     path::Path,
+    process::{Child, ExitStatus},
+    thread,
     time::{Duration, Instant},
 };
 
 use crate::{
     State,
-    demos::{Demo, demo_name, recorded_demos, save_demo_file, write_levelstat},
+    demos::{
+        Demo, UNFINISHED_SUFFIX, demo_name, recorded_demos, save_demo_file, split_levelstat,
+        write_levelstat,
+    },
     helpers::{format_playtime, init_terminal, restore_terminal},
-    levelstat::{LevelstatSession, clear_levelstat, read_levelstat},
+    levelstat::{LevelstatSession, clear_levelstat, note_finish_times, read_levelstat},
     profile::{Launch, Profile, sort_profiles},
     screenshots::*,
     sourceport::Sourceport,
@@ -23,6 +28,7 @@ use crate::{
 /// Shorter sessions (e.g. crashes, quick config checks) leave stats and levelstat untouched,
 /// unless they recorded a demo or completed a level.
 const MIN_COUNTED_SESSION: Duration = Duration::from_secs(60);
+const LEVELSTAT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 pub enum Run<'a> {
     Play,
@@ -151,6 +157,7 @@ pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), Strin
                 &path,
                 &stem,
                 modified,
+                None,
                 &work_dir,
                 &state.demo_folder,
             );
@@ -159,9 +166,9 @@ pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), Strin
     if let Some(sourceport) = &profile.sourceport {
         sourceport.ensure_executable();
     }
-    let status = cmd
+    let (status, finish_times) = cmd
         .spawn()
-        .and_then(|mut child| child.wait())
+        .and_then(|child| wait_noting_finishes(child, &work_dir))
         .map_err(|e| format!("failed to run {:?}: {e}", cmd.get_program()))?;
     let session_playtime = started_at.elapsed();
     let playtime = format_playtime(session_playtime);
@@ -179,11 +186,22 @@ pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), Strin
             status
         );
     }
+    // `None` if unknown
+    let mut finished_lines: Option<Vec<String>> = None;
     if playback_demo.is_none() {
-        let levelstat = read_levelstat(&work_dir, started_at_local).unwrap_or_else(|e| {
-            error!("Failed to read levelstat in {work_dir:?}: {e}");
-            None
-        });
+        let levelstat = match read_levelstat(&work_dir, started_at_local) {
+            Ok(levelstat) => {
+                if profile.supports_levelstat() {
+                    let lines = levelstat.as_ref().map(|s| s.lines.clone());
+                    finished_lines = Some(lines.unwrap_or_default());
+                }
+                levelstat
+            }
+            Err(e) => {
+                error!("Failed to read levelstat in {work_dir:?}: {e}");
+                None
+            }
+        };
         let completed_levels = levelstat.is_some();
         if record || completed_levels || session_playtime >= MIN_COUNTED_SESSION {
             profile.last_played = Some(started_at_local);
@@ -211,16 +229,22 @@ pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), Strin
             warn!("No demo recorded in {work_dir:?}");
         }
         let session_stem = demo_name(started_at_local);
+        let split = finished_lines.map(|lines| split_levelstat(&lines, &finish_times, &recorded));
         for (attempt, (path, _)) in recorded.iter().enumerate() {
-            let stem = match recorded.len() {
+            let levelstat = split.as_ref().map(|s| s[attempt].clone());
+            let mut stem = match recorded.len() {
                 1 => session_stem.clone(),
                 _ => format!("{session_stem}, attempt {}", attempt + 1),
             };
+            if levelstat.as_ref().is_some_and(Vec::is_empty) {
+                stem.push_str(UNFINISHED_SUFFIX);
+            }
             save_demo(
                 profile,
                 path,
                 &stem,
                 started_at_local,
+                levelstat,
                 &work_dir,
                 &state.demo_folder,
             );
@@ -249,13 +273,31 @@ pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), Strin
     Ok(())
 }
 
+/// Waits for the port to exit, returning also when each level in its levelstat was finished.
+fn wait_noting_finishes(
+    mut child: Child,
+    work_dir: &Path,
+) -> io::Result<(ExitStatus, Vec<DateTime<Local>>)> {
+    let mut finish_times = Vec::new();
+    loop {
+        // Checked first, so that the last look at the levelstat is after the exit
+        let status = child.try_wait()?;
+        note_finish_times(work_dir, &mut finish_times);
+        if let Some(status) = status {
+            return Ok((status, finish_times));
+        }
+        thread::sleep(LEVELSTAT_POLL_INTERVAL);
+    }
+}
+
 /// Saves the demo at `path` as a personal demo of `profile` named `stem`, in `demo_folder`
-/// if set, else in `work_dir`. The levelstat of its session, if any, is saved beside it.
+/// if set, else in `work_dir`. Its `levelstat`, if any, is saved beside it.
 fn save_demo(
     profile: &mut Profile,
     path: &Path,
     stem: &str,
     recorded_at: DateTime<Local>,
+    levelstat: Option<Vec<String>>,
     work_dir: &Path,
     demo_folder: &str,
 ) {
@@ -271,14 +313,14 @@ fn save_demo(
         }
     };
     info!("Saved demo {saved:?}");
-    let levelstat = (profile.levelstats.iter()).find(|s| s.started_at == recorded_at);
-    if let Some(session) = levelstat.filter(|s| !s.lines.is_empty())
-        && let Err(e) = write_levelstat(&saved, &session.lines)
+    if let Some(lines) = levelstat.as_ref().filter(|l| !l.is_empty())
+        && let Err(e) = write_levelstat(&saved, lines)
     {
         error!("Failed to save levelstat beside demo {saved:?}: {e}");
     }
     profile.personal_demos.push(Demo {
         path: saved.display().to_string(),
         recorded_at,
+        levelstat,
     });
 }

@@ -172,14 +172,13 @@ pub fn render_demo_manager_screen(state: &State, frame: &mut Frame) {
                 let recorded_at = demo.recorded_at.format(DATE_FORMAT);
                 spans.push(format!(" ({recorded_at})").set_style(state.theme.proton_annotation));
             }
-            let levelstat = (profile.levelstats.iter()).find(|s| s.started_at == demo.recorded_at);
-            let levelstat_lines: Vec<Line> = match levelstat {
-                Some(session) if session.lines.is_empty() => {
+            let levelstat_lines: Vec<Line> = match profile.demo_levelstat(demo) {
+                Some([]) => {
                     vec![Line::from(
                         "  no levels completed".set_style(state.theme.placeholder),
                     )]
                 }
-                Some(session) => (session.lines.iter())
+                Some(lines) => (lines.iter())
                     .map(|l| Line::from(format!("  {l}").set_style(state.theme.stat_primary)))
                     .collect(),
                 None => Vec::new(),
