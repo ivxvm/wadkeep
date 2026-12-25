@@ -100,9 +100,8 @@ pub fn render_file_browser_screen(state: &State, frame: &mut Frame, target: Brow
         &[("Enter", "Select")]
     };
     let hints: &[&[(&str, &str)]] = &[
-        &[("Up/Down", "Navigate")],
+        &[("Up/Down", "Navigate"), ("Left/Right", "Ascend/Descend")],
         &[("(Shift+)Tab", "Prev/Next Match")],
-        &[("Left", "Parent Dir"), ("Right", "Open Dir")],
         &[("Type", "Edit Path"), ("Backspace", "Erase")],
         select_hints,
         &[("Ctrl+H", "Toggle Hidden"), ("Esc", "Back")],
