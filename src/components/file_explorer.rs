@@ -51,8 +51,8 @@ pub fn try_open_folder(file_explorer: &mut FileExplorer, path_input: &mut String
     opened
 }
 
-/// Typing and Backspace edit the path input, the rest goes to the explorer, with Tab/Shift+Tab
-/// added to its Up/Down bindings.
+/// Typing and Backspace edit the path input, Tab/Shift+Tab cycle through entries matching it, the
+/// rest goes to the explorer.
 pub fn handle_file_explorer_event(
     file_explorer: &mut FileExplorer,
     path_input: &mut String,
@@ -74,12 +74,11 @@ pub fn handle_file_explorer_event(
             path_input.pop();
             sync_explorer_to_path_input(file_explorer, path_input);
         }
+        // These keep the input as typed, so that pressing them again goes on to further matches
+        KeyCode::Tab => cycle_match(file_explorer, path_input, true),
+        KeyCode::BackTab /* Shift+Tab */ => cycle_match(file_explorer, path_input, false),
         _ => {
-            let input = match k.code {
-                KeyCode::Tab => Input::Down,
-                KeyCode::BackTab /* Shift+Tab */ => Input::Up,
-                _ => event.into(),
-            };
+            let input: Input = event.into();
             if input == Input::None {
                 return;
             }
@@ -182,6 +181,27 @@ fn sync_explorer_to_path_input(file_explorer: &mut FileExplorer, path_input: &mu
     *path_input = format!("{}{segment}", with_trailing_slash(&dir));
 }
 
+/// Selects the next or previous entry, wrapping around, whose name starts with the
+/// input's last segment, ignoring case.
+fn cycle_match(file_explorer: &mut FileExplorer, path_input: &str, forward: bool) {
+    let (_, segment) = split_path_input(path_input);
+    if segment.is_empty() || !path_input_is_valid(file_explorer, path_input) {
+        return;
+    }
+    let lower_prefix = segment.to_lowercase();
+    let files = file_explorer.files();
+    let found = (1..=files.len())
+        .map(|step| if forward { step } else { files.len() - step })
+        .map(|offset| (file_explorer.selected_idx() + offset) % files.len())
+        .find(|&idx| {
+            let name = &files[idx].name;
+            is_matchable(name, segment) && name.to_lowercase().starts_with(&lower_prefix)
+        });
+    if let Some(idx) = found {
+        file_explorer.set_selected_idx(idx);
+    }
+}
+
 /// Splits after the last slash: "/a/b/c" into "/a/b/" and "c".
 fn split_path_input(path_input: &str) -> (&str, &str) {
     match path_input.rfind('/') {
@@ -220,12 +240,15 @@ fn with_trailing_slash(dir: &Path) -> String {
     if dir.ends_with('/') { dir } else { dir + "/" }
 }
 
-/// First entry whose name starts with `prefix`, preferring a case-sensitive match. "../" only
-/// matches a prefix starting with "..", so a bare dir selects its first real entry.
+/// "../" only matches a prefix starting with "..", so a bare dir selects its first real entry.
+fn is_matchable(name: &str, prefix: &str) -> bool {
+    name != PARENT_ENTRY || prefix.starts_with("..")
+}
+
+/// First entry whose name starts with `prefix`, preferring a case-sensitive match.
 fn find_prefix_match(file_explorer: &FileExplorer, prefix: &str) -> Option<usize> {
     let candidates = || {
-        (file_explorer.files().iter().enumerate())
-            .filter(|(_, f)| f.name != PARENT_ENTRY || prefix.starts_with(".."))
+        (file_explorer.files().iter().enumerate()).filter(|(_, f)| is_matchable(&f.name, prefix))
     };
     let lower_prefix = prefix.to_lowercase();
     (candidates().find(|(_, f)| f.name.starts_with(prefix)))

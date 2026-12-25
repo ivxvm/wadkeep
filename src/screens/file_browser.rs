@@ -100,7 +100,8 @@ pub fn render_file_browser_screen(state: &State, frame: &mut Frame, target: Brow
         &[("Enter", "Select")]
     };
     let hints: &[&[(&str, &str)]] = &[
-        &[("Up/Down, Tab", "Navigate")],
+        &[("Up/Down", "Navigate")],
+        &[("(Shift+)Tab", "Prev/Next Match")],
         &[("Left", "Parent Dir"), ("Right", "Open Dir")],
         &[("Type", "Edit Path"), ("Backspace", "Erase")],
         select_hints,
@@ -314,6 +315,57 @@ mod tests {
         assert_eq!(state.profiles[0].external_demos, [&path, "/old/b.lmp"]);
         assert_eq!(state.active_demo_idx, 0);
         assert_eq!(state.last_demo_path.as_ref(), Some(&path));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tab_cycles_through_matches() {
+        let dir = test_folder("matches");
+        for name in ["doom1.wad", "DOOM2.wad", "doom3.wad", "other.wad"] {
+            fs::write(dir.join(name), b"x").unwrap();
+        }
+        let mut state = browsing(Screen::FileManager, 'a', NONE);
+        let selected = |state: &State| state.file_explorer.current().unwrap().name.clone();
+        let type_path = |state: &mut State, name: &str| {
+            state.file_explorer_path.clear();
+            for c in dir.join(name).display().to_string().chars() {
+                press(state, KeyCode::Char(c), NONE);
+            }
+        };
+
+        type_path(&mut state, "doom");
+        let typed = state.file_explorer_path.clone();
+        let mut seen = vec![selected(&state)];
+        for _ in 0..3 {
+            press(&mut state, KeyCode::Tab, NONE);
+            seen.push(selected(&state));
+            assert_eq!(state.file_explorer_path, typed);
+        }
+        assert_eq!(seen[0], seen[3]);
+        for expected in seen[..3].iter().rev() {
+            press(&mut state, KeyCode::BackTab, KeyModifiers::SHIFT);
+            assert_eq!(selected(&state), *expected);
+            assert_eq!(state.file_explorer_path, typed);
+        }
+        seen.pop();
+        seen.sort();
+        assert_eq!(seen, ["DOOM2.wad", "doom1.wad", "doom3.wad"]);
+
+        // Nothing to go to without a typed name or a match
+        for name in ["", "missing"] {
+            type_path(&mut state, name);
+            let before = selected(&state);
+            press(&mut state, KeyCode::Tab, NONE);
+            assert_eq!(selected(&state), before);
+        }
+
+        type_path(&mut state, "doom");
+        while selected(&state) != "DOOM2.wad" {
+            press(&mut state, KeyCode::Tab, NONE);
+        }
+        press(&mut state, KeyCode::Enter, NONE);
+        let path = dir.join("DOOM2.wad").display().to_string();
+        assert_eq!(state.profiles[0].files.last(), Some(&path));
         fs::remove_dir_all(dir).unwrap();
     }
 

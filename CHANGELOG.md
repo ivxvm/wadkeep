@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Demos are renamed with Space instead of E, in place in the list, like profiles. If renaming fails, the error is shown and the name can be corrected
+- Tab and Shift+Tab in the file browser select the next and previous entry starting with the typed name, ignoring case, instead of just the next and previous one
 
 ### Fixed
 
