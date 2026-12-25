@@ -138,7 +138,7 @@ pub fn render_demo_manager_screen(state: &State, frame: &mut Frame) {
         let inner_area = block.inner(main_area);
         frame.render_widget(block, main_area);
         frame.render_widget(
-            "No demos: record them with R on the main screen, or add external ones with A"
+            "No demos: record them on the warp screen, or add external ones with A"
                 .set_style(state.theme.placeholder),
             inner_area,
         );

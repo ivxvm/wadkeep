@@ -15,7 +15,6 @@ use crate::{
     screens::{
         iwad_picker::collect_profile_iwads,
         main_screen::{STATS_DATE_FORMAT, create_new_profile},
-        profile_options::{complevel_label, launch_skill_label, tics_label},
         proton_picker::find_installed_proton_runners,
         sourceport_picker::collect_profile_sourceports,
     },
@@ -507,7 +506,6 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
             if state.profiles[idx].ignores_protonpath() {
                 print_warning(IGNORED_PROTON_WARNING);
             }
-            load_profile_files(state, idx); // finds the WAD's complevel
             play_profile(state, idx, Run::Play)?;
             Ok(true)
         }
@@ -548,14 +546,9 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
         }
         Command::Cmd { query, extra: None } => {
             let idx = find_profile_or_selected(state, query)?;
-            load_profile_files(state, idx); // finds the WAD's complevel
             let profile = &state.profiles[idx];
-            let launch = Launch::Play {
-                record: profile.recording,
-                warp: None,
-            };
             let cmd = profile
-                .build_cmd(&state.profiles_dir, true, launch)
+                .build_cmd(&state.profiles_dir, true, Launch::Play)
                 .ok_or_else(|| needs_sourceport_and_iwad(profile.display_title()))?;
             println!("{cmd:?}"); // as the TUI copies it
             Ok(false)
@@ -653,7 +646,7 @@ fn print_profile_info(profile: &Profile) {
 
     let extra = extra_args(profile).unwrap_or_else(|| "None".into());
     println!("{} {extra}", key("extra args"));
-    println!("{}", key("profile options"));
+    println!("{}", key("wrappers"));
     let wrapper_mode = |mode: Option<WrapperMode>| mode.map_or("No".into(), |m| m.to_string());
     let proton = match &profile.umu_protonpath {
         Some(path) => {
@@ -670,9 +663,6 @@ fn print_profile_info(profile: &Profile) {
         None => "No".into(),
     };
     print_values(&[
-        ("complevel", complevel_label(profile, false)),
-        ("skill", launch_skill_label(profile, false)),
-        ("tics", tics_label(profile, false)),
         ("umu-run", proton),
         ("prime-run", wrapper_mode(profile.primerun_mode)),
         ("mangohud", wrapper_mode(profile.mangohud_mode)),

@@ -97,8 +97,8 @@ pub fn needs_sourceport_and_iwad(title: &str) -> String {
     format!("profile `{title}` needs a sourceport and an IWAD to run")
 }
 
-/// Plays the profile, recording a demo if recording is on, or plays a demo back, then
-/// records the session. Expects the terminal free for the port.
+/// Plays the profile, recording a demo on a warp if recording is on, or plays a demo back,
+/// then records the session. Expects the terminal free for the port.
 pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), String> {
     let playback_demo = match run {
         Run::Playback(demo) => Some(demo),
@@ -112,14 +112,11 @@ pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), Strin
     }
     let started_at = Instant::now();
     let started_at_local = Local::now();
-    let record = playback_demo.is_none() && profile.recording && profile.supports_demos();
+    let record = matches!(run, Run::Warp(_)) && profile.recording && profile.supports_demos();
     let launch = match run {
         Run::Playback(demo) => Launch::Playback { demo },
-        Run::Play => Launch::Play { record, warp: None },
-        Run::Warp(map) => Launch::Play {
-            record,
-            warp: Some(map),
-        },
+        Run::Play => Launch::Play,
+        Run::Warp(map) => Launch::Warp { map, record },
     };
     let Some(mut cmd) = profile.build_cmd(&state.profiles_dir, true, launch) else {
         return Err(needs_sourceport_and_iwad(profile.display_title()));

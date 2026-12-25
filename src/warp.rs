@@ -22,10 +22,12 @@ pub const MAX_INPUT_LEN: usize = 2;
 #[serde(default)]
 pub struct WarpOptions {
     pub input: String,
-    /// Warps have their own of these, separate from the profile's
+    /// `None` leaves it to the port, or to `Profile::wad_complevel` when recording
     pub complevel: Option<Complevel>,
     /// `None` is `DEFAULT_SKILL`
     pub skill: Option<u8>,
+    /// Turning precision: `true` is long tics, `false` is short ones, also when not recording.
+    /// `None` records with long ones if that doesn't change the demo format.
     pub longtics: Option<bool>,
 }
 

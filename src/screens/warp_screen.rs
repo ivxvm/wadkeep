@@ -27,17 +27,17 @@ use crate::{
         NEEDS_SOURCEPORT_AND_IWAD, commandline_input, commandline_prefix, copy_commandline,
         edit_extra_args, handle_extra_args_key, render_commandline,
     },
+    screens::demo_options::{handle_demo_option_key, render_demo_options},
     screens::levelstat_screen::levelstat_lines,
     screens::main_layout::{LEVELSTAT_MIN_HEIGHT, SECTION_CHROME, SHRUNK_MIN_HEIGHT},
-    screens::main_screen::{demo_line, recording_hint, toggle_recording, total_title},
-    screens::profile_options::{handle_profile_option_key, render_profile_options},
+    screens::main_screen::{demo_line, total_title},
     warp::has_episodes,
 };
 
 const SELECT_MAP: &str = "Select a map first";
 const MAP_HEIGHT: u16 = 1 + SECTION_CHROME;
 const MAP_INFO_HEIGHT: u16 = 4 + SECTION_CHROME;
-const OPTIONS_HEIGHT: u16 = 3 + SECTION_CHROME;
+const OPTIONS_HEIGHT: u16 = 4 + SECTION_CHROME;
 
 /// Reads the maps and what is shown about them once, as the screen opens.
 pub fn open_warp_screen(state: &mut State) {
@@ -91,9 +91,9 @@ fn selected_map(state: &State, profile: &Profile) -> Option<String> {
 /// The profile's commandline that warps to the selected map, `None` if it can't be run.
 fn warp_cmd(state: &State, profile: &Profile, include_extra: bool) -> Option<Command> {
     let map = selected_map(state, profile)?;
-    let launch = Launch::Play {
+    let launch = Launch::Warp {
+        map: &map,
         record: profile.recording,
-        warp: Some(&map),
     };
     profile.build_cmd(&state.profiles_dir, include_extra, launch)
 }
@@ -307,7 +307,7 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
         &commandline_input,
         is_editing,
     );
-    render_profile_options(state, frame, options_area, Some(profile), true);
+    render_demo_options(state, frame, options_area, profile);
 
     let input = &profile.warp.input;
     let placeholder_line = {
@@ -443,7 +443,6 @@ fn render_map_levelstat(state: &State, frame: &mut Frame, area: Rect, profile: &
         sessions.len(),
         lines,
         placeholder,
-        Line::default(),
     );
 }
 
@@ -465,7 +464,6 @@ fn render_map_demos(state: &State, frame: &mut Frame, area: Rect, profile: &Prof
         demos.len(),
         lines,
         placeholder,
-        recording_hint(&state.theme, profile.recording, area.width),
     );
 }
 
@@ -478,14 +476,12 @@ fn render_map_list(
     total: usize,
     lines: Vec<Line>,
     placeholder: &str,
-    bottom_hint: Line,
 ) {
     let block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(title.set_style(state.theme.block_header))
-        .title(total_title(&state.theme, total))
-        .title_bottom(bottom_hint);
+        .title(total_title(&state.theme, total));
     let inner_area = block.inner(area);
     frame.render_widget(block, area);
     match total {
@@ -536,12 +532,12 @@ pub fn handle_warp_screen_event(event: &Event, state: &mut State, terminal: &mut
         handle_extra_args_key(k, state);
         return;
     }
-    if handle_profile_option_key(k, state, true) {
-        return;
-    }
     let Some(profile) = state.profiles.get_mut(state.active_profile_idx) else {
         return;
     };
+    if handle_demo_option_key(k, profile) {
+        return;
+    }
     let warp = &mut profile.warp;
     match k.code {
         KeyCode::Esc | KeyCode::Char('q') => state.active_screen = Screen::Main,
@@ -563,7 +559,6 @@ pub fn handle_warp_screen_event(event: &Event, state: &mut State, terminal: &mut
         KeyCode::Backspace => {
             warp.input.pop();
         }
-        KeyCode::Char('r') => toggle_recording(profile),
         KeyCode::Char('e') => edit_extra_args(state),
         KeyCode::Char('c') => {
             if let Some(cmd) = warp_cmd(state, &state.profiles[state.active_profile_idx], true) {
@@ -608,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn shows_commandline_of_the_selected_map_and_warp_options() {
+    fn shows_commandline_of_the_selected_map_and_demo_options() {
         let mut state = warp_state();
         state.profiles[0].warp.input = "7".into();
         state.profiles[0].set_extra_args("-nomusic");
@@ -618,9 +613,11 @@ mod tests {
             "-nomusic",
             "E: Extra",
             "C: Copy",
-            "Ctrl+L: Complevel:",
+            "Demo options",
+            "R: Recording: Off",
+            "L: Complevel: Auto  ",
             "Skill:     Auto (4: Ultra-Violence)",
-            "Ctrl+T: Tics:",
+            "T: Tics:",
         ] {
             assert!(screen.contains(text), "{text} missing in:\n{screen}");
         }
@@ -668,7 +665,7 @@ mod tests {
         (state.warp_demo_maps).insert("/d/other.lmp".into(), ["MAP03".to_string()].into());
 
         let screen = rendered(&state, 120, 50);
-        for text in ["1:23.45", "2:34.56", "mine", "theirs", "R: Recording: Off"] {
+        for text in ["1:23.45", "2:34.56", "mine", "theirs"] {
             assert!(screen.contains(text), "{text} missing in:\n{screen}");
         }
         for text in ["0:07.29", "other", "┌ L:", "┌ D:"] {
@@ -687,11 +684,6 @@ mod tests {
         assert_eq!(row("MAP04"), "MAP04");
         assert!(screen.contains("2 levelstats  2 demos"), "{screen}");
 
-        toggle_recording(&mut state.profiles[0]);
-        let screen = rendered(&state, 120, 50);
-        assert!(screen.contains("R: Recording: On"), "{screen}");
-        assert!(screen.contains(r#""-record""#), "{screen}");
-
         state.profiles[0].warp.input = "4".into();
         let screen = rendered(&state, 120, 50);
         for text in ["Map not completed yet", "No demos of this map"] {
@@ -700,9 +692,9 @@ mod tests {
     }
 
     #[test]
-    fn warp_options_fit_a_small_terminal() {
+    fn demo_options_fit_a_small_terminal() {
         let screen = rendered(&warp_state(), 80, 24);
-        for text in ["> MAP01", "Ctrl+L", "Ctrl+T", "E: Extra"] {
+        for text in ["> MAP01", "Recording", "T: Tics:", "E: Extra"] {
             assert!(screen.contains(text), "{text} missing in:\n{screen}");
         }
     }
@@ -721,16 +713,29 @@ mod tests {
     }
 
     #[test]
-    fn warp_options_are_separate_and_only_shown_ones_have_hotkeys() {
+    fn demo_options_have_hotkeys() {
         let mut state = warp_state();
-        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-        assert!(handle_profile_option_key(&ctrl('s'), &mut state, true));
-        assert_eq!(state.profiles[0].warp.skill, Some(1));
-        assert_eq!(state.profiles[0].skill, None);
-        for key in ['u', 'p', 'h'] {
-            assert!(!handle_profile_option_key(&ctrl(key), &mut state, true));
+        let profile = &mut state.profiles[0];
+        let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        assert!(handle_demo_option_key(&key('s'), profile));
+        assert_eq!(profile.warp.skill, Some(1));
+        assert!(!handle_demo_option_key(&key('e'), profile));
+        assert!(handle_demo_option_key(&key('r'), profile));
+        let screen = rendered(&state, 200, 40);
+        for text in [
+            "Recording: On",
+            r#""-record""#,
+            "Complevel: Auto (MBF21)",
+            "Tics:      Auto (Long)",
+        ] {
+            assert!(screen.contains(text), "{text} missing in:\n{screen}");
         }
-        assert!(matches!(state.active_screen, Screen::Warp));
-        assert!(!rendered(&state, 120, 40).contains("Ctrl+U"));
+
+        let profile = &mut state.profiles[0];
+        profile.sourceport = Some(Sourceport::Executable("/usr/bin/uzdoom".into()));
+        handle_demo_option_key(&key('r'), profile);
+        assert!(profile.recording);
+        let screen = rendered(&state, 200, 40);
+        assert!(screen.contains("Recording: Not supported"), "{screen}");
     }
 }

@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Demos are renamed with Space instead of E, in place in the list, like profiles. If renaming fails, the error is shown and the name can be corrected
 - Tab and Shift+Tab in the file browser select the next and previous entry starting with the typed name, ignoring case, instead of just the next and previous one
+- Recording (R) is turned on and off only on the warp screen, and only warps are recorded. Playing from the main screen or with `wadkeep run` never records
+- "Warp options" are now "Demo options", include Recording and don't use Ctrl: Complevel (L), Skill (S), Tics (T)
+- "Profile options" are "Wrappers" again, without Ctrl: Umu-Run (U), Prime-Run (P), Mangohud (M)
+- "Global options" are "Options" again
+
+### Removed
+
+- Complevel, Skill and Tics profile options, now only on the warp screen. Values set for a profile are dropped; use extra args to pass them when playing without a warp
+- `wadkeep info` no longer prints complevel, skill and tics
 
 ### Fixed
 
