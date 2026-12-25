@@ -1,10 +1,11 @@
 # wadkeep
 
-`wadkeep` is a terminal-based profile organizer and launcher for Doom engine games (such as Doom, Heretic, Hexen, etc). It provides both TUI and CLI interfaces.
+`wadkeep` is a terminal-based profile organizer and launcher for Doom engine games (such as Doom, Heretic, Hexen, etc). It provides TUI and CLI interfaces, and aims to be convenient both for casual play and advanced use cases like demo recording and playback.
 
 ## Features
 
-* Fast and easy profile management
+* Profile management and playthrough history with dates and detailed stats
+* Hotkey-driven workflow optimized for achieving everything with just a few keypresses
 * Sourceports can be simple executables or flatpak packages
 * Demo recording and playback, support for adding external demos to profile
 * Transfer screenshots automatically to specified folder, with per-profile subfolder
@@ -26,7 +27,7 @@ cargo install --locked --git https://github.com/ivxvm/wadkeep --branch stable
 
 ## TUI
 
-By default, `wadkeep` opens the TUI. All application features are accessible from it. It's responsive and adapts to the available space. In the screenshot below, the left window shows the full layout and the top-right one a more compact layout for limited space; the app scales down even further than that. The bottom-right window is just the cool graphics from the About screen.
+By default, `wadkeep` opens the TUI. All application features are accessible from it. It's responsive and adapts to the available space. In the screenshot below, the left window shows the full layout of the main screen and the top-right one the warp screen in a more compact layout for limited space; the app scales down even further than that. The bottom-right window is just the cool graphics from the About screen.
 
 ![wadkeep TUI](assets/tui.png)
 
