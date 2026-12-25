@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- New profiles are added on top of the list. Sorting by recency or playtime keeps profiles never played on top, newest first
 - Demos are renamed with Space instead of E, in place in the list, like profiles. If renaming fails, the error is shown and the name can be corrected
 - Tab and Shift+Tab in the file browser select the next and previous entry starting with the typed name, ignoring case, instead of just the next and previous one
 - Recording (R) is turned on and off only on the warp screen, and only warps are recorded. Playing from the main screen or with `wadkeep run` never records

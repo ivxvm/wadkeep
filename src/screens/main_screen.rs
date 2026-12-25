@@ -720,8 +720,8 @@ pub fn handle_main_screen_event(
                         }
                     }
                     KeyCode::Char('a') if !is_alt => {
-                        state.profiles.push(create_new_profile(state));
-                        state.active_profile_idx = state.profiles.len() - 1;
+                        state.profiles.insert(0, create_new_profile(state));
+                        state.active_profile_idx = 0;
                         refresh_profile(state, state.active_profile_idx);
                         state.profile_filter.clear(); // It could hide the new profile
                     }

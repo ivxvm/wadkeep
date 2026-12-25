@@ -2,6 +2,7 @@ use chrono::prelude::*;
 use crustywad::Wad;
 use serde::{Deserialize, Serialize};
 use std::{
+    cmp::Reverse,
     collections::HashSet,
     ops::Range,
     path::{Path, PathBuf},
@@ -577,20 +578,23 @@ fn is_dehacked_patch(path: &str) -> bool {
         .is_some_and(|e| ["deh", "bex", "hhe"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// Unless sorting is manual, profiles never played come first, newest on top.
 /// Keeps the same profile selected.
 pub fn sort_profiles(state: &mut State) {
     let active_title =
         (state.profiles.get(state.active_profile_idx)).map(|p| p.display_title().to_string());
     match state.profile_ordering {
         ProfileSorting::Recency => {
-            state
-                .profiles
-                .sort_by_key(|p| std::cmp::Reverse(p.last_played));
+            state.profiles.sort_by_key(|p| {
+                let time = p.last_played.unwrap_or(p.created_at);
+                (p.last_played.is_some(), Reverse(time))
+            });
         }
         ProfileSorting::Playtime => {
-            state
-                .profiles
-                .sort_by_key(|p| std::cmp::Reverse(p.total_playtime));
+            state.profiles.sort_by_key(|p| {
+                let is_played = p.last_played.is_some();
+                (is_played, Reverse(p.total_playtime), Reverse(p.created_at))
+            });
         }
         ProfileSorting::Manual => {}
     }
@@ -607,6 +611,39 @@ pub fn sort_profiles(state: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn never_played_profiles_are_sorted_first() {
+        let at = |hours| DateTime::<Local>::default() + Duration::from_secs(hours * 3600);
+        let profile = |title: &str, created, played: Option<u64>, playtime| Profile {
+            title: Some(title.into()),
+            created_at: at(created),
+            last_played: played.map(at),
+            total_playtime: Duration::from_secs(playtime),
+            ..Default::default()
+        };
+        for (profile_ordering, expected) in [
+            (ProfileSorting::Recency, ["new", "older", "recent", "long"]),
+            (ProfileSorting::Playtime, ["new", "older", "long", "recent"]),
+            (ProfileSorting::Manual, ["long", "older", "recent", "new"]),
+        ] {
+            let mut state = State {
+                profiles: vec![
+                    profile("long", 1, Some(5), 900),
+                    profile("older", 2, None, 0),
+                    profile("recent", 3, Some(6), 60),
+                    profile("new", 4, None, 0),
+                ],
+                active_profile_idx: 2,
+                profile_ordering,
+                ..Default::default()
+            };
+            sort_profiles(&mut state);
+            let titles: Vec<_> = state.profiles.iter().map(Profile::display_title).collect();
+            assert_eq!(titles, expected);
+            assert_eq!(titles[state.active_profile_idx], "recent");
+        }
+    }
 
     #[test]
     fn level_progress() {

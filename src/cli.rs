@@ -411,8 +411,8 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
             profile.umu_protonpath = protonpath;
             profile.sourceport = sourceport.clone();
             profile.iwad = iwad.clone();
-            state.profiles.push(profile);
-            let idx = state.profiles.len() - 1;
+            let idx = 0;
+            state.profiles.insert(idx, profile);
             state.active_profile_idx = idx;
             refresh_profile(state, idx);
             state.last_sourceport = sourceport.or(state.last_sourceport.take());
