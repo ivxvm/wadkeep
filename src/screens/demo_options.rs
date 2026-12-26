@@ -18,6 +18,14 @@ use crate::{
     warp::{SKILLS, skill_name},
 };
 
+/// How many options `render_demo_options` shows.
+pub fn demo_option_count(profile: &Profile) -> u16 {
+    match profile.supports_tas() {
+        true => 5,
+        false => 4,
+    }
+}
+
 /// Its hotkeys are handled by `handle_demo_option_key`.
 pub fn render_demo_options(state: &State, frame: &mut Frame, area: Rect, profile: &Profile) {
     let complevel_style = match profile.usable_complevel() {
@@ -39,12 +47,16 @@ pub fn render_demo_options(state: &State, frame: &mut Frame, area: Rect, profile
         p if p.recording => state.theme.wrapper_on,
         _ => state.theme.wrapper_off,
     };
+    let tas_style = match profile.warp.tas {
+        true => state.theme.wrapper_on,
+        false => state.theme.wrapper_off,
+    };
     let block = Block::bordered()
         .border_style(state.theme.block_border)
         .padding(Padding::uniform(1))
         .title(" Demo options ".set_style(state.theme.block_header));
     frame.render_widget(&block, area);
-    let lines = vec![
+    let mut lines = vec![
         Line::from(vec![
             "R: ".fg(state.theme.hotkey_fg),
             "Recording: ".into(),
@@ -66,6 +78,13 @@ pub fn render_demo_options(state: &State, frame: &mut Frame, area: Rect, profile
             tics_label(profile).set_style(tics_style),
         ]),
     ];
+    if profile.supports_tas() {
+        lines.push(Line::from(vec![
+            "A: ".fg(state.theme.hotkey_fg),
+            "TAS:       ".into(),
+            tas_label(profile).set_style(tas_style),
+        ]));
+    }
     frame.render_widget(List::new(lines), block.inner(area));
 }
 
@@ -93,6 +112,7 @@ pub fn handle_demo_option_key(key: &KeyEvent, profile: &mut Profile) -> bool {
                 profile.warp.longtics = cycle(&choices, profile.usable_longtics());
             }
         }
+        KeyCode::Char('a') if profile.supports_tas() => profile.warp.tas = !profile.warp.tas,
         _ => return false,
     }
     true
@@ -161,6 +181,14 @@ fn tics_label(profile: &Profile) -> String {
         None => "Auto (Short)",
     };
     label.to_string()
+}
+
+fn tas_label(profile: &Profile) -> &'static str {
+    match profile.warp.tas {
+        _ if profile.extra_args_list().iter().any(|a| a == "-tas") => "-tas (extra args)",
+        true => "On",
+        false => "Off",
+    }
 }
 
 #[cfg(test)]

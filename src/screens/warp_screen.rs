@@ -27,7 +27,7 @@ use crate::{
         NEEDS_SOURCEPORT_AND_IWAD, commandline_input, commandline_prefix, copy_commandline,
         edit_extra_args, handle_extra_args_key, render_commandline,
     },
-    screens::demo_options::{handle_demo_option_key, render_demo_options},
+    screens::demo_options::{demo_option_count, handle_demo_option_key, render_demo_options},
     screens::levelstat_screen::levelstat_lines,
     screens::main_layout::{LEVELSTAT_MIN_HEIGHT, SECTION_CHROME, SHRUNK_MIN_HEIGHT},
     screens::main_screen::{demo_line, total_title},
@@ -37,7 +37,6 @@ use crate::{
 const SELECT_MAP: &str = "Select a map first";
 const MAP_HEIGHT: u16 = 1 + SECTION_CHROME;
 const MAP_INFO_HEIGHT: u16 = 4 + SECTION_CHROME;
-const OPTIONS_HEIGHT: u16 = 4 + SECTION_CHROME;
 
 /// Reads the maps and what is shown about them once, as the screen opens.
 pub fn open_warp_screen(state: &mut State) {
@@ -180,6 +179,7 @@ fn warp_layout(
     area: Rect,
     with_levelstat: bool,
     with_demos: bool,
+    max_options_height: u16,
     commandline_height: impl Fn(u16, bool) -> u16,
 ) -> WarpLayout {
     let [map_area, below_map] = Layout::vertical([Length(MAP_HEIGHT), Fill(1)]).areas(area);
@@ -187,12 +187,12 @@ fn warp_layout(
     let full_height = commandline_height(details_area.width, false);
     let collapsed_height = commandline_height(details_area.width, true);
     let room = details_area.height;
-    let map_info_height = match collapsed_height + OPTIONS_HEIGHT + MAP_INFO_HEIGHT <= room {
+    let map_info_height = match collapsed_height + max_options_height + MAP_INFO_HEIGHT <= room {
         true => MAP_INFO_HEIGHT,
         false => 0,
     };
     let options_height = match room.saturating_sub(map_info_height + collapsed_height) {
-        h if h >= SHRUNK_MIN_HEIGHT => h.min(OPTIONS_HEIGHT),
+        h if h >= SHRUNK_MIN_HEIGHT => h.min(max_options_height),
         _ => 0,
     };
     // For levelstat, demos and the commandline
@@ -287,6 +287,7 @@ pub fn render_warp_screen(state: &State, frame: &mut Frame) {
         main_area,
         profile.supports_levelstat(),
         profile.supports_demos(),
+        demo_option_count(profile) + SECTION_CHROME,
         |width, collapsed| {
             let inner_width = width.saturating_sub(SECTION_CHROME);
             commandline_input.height(&prefix(collapsed), inner_width) + SECTION_CHROME
@@ -618,6 +619,7 @@ mod tests {
             "L: Complevel: Auto  ",
             "Skill:     Auto (4: Ultra-Violence)",
             "T: Tics:",
+            "A: TAS:       Off",
         ] {
             assert!(screen.contains(text), "{text} missing in:\n{screen}");
         }
@@ -694,7 +696,7 @@ mod tests {
     #[test]
     fn demo_options_fit_a_small_terminal() {
         let screen = rendered(&warp_state(), 80, 24);
-        for text in ["> MAP01", "Recording", "T: Tics:", "E: Extra"] {
+        for text in ["> MAP01", "Recording", "A: TAS:", "E: Extra"] {
             assert!(screen.contains(text), "{text} missing in:\n{screen}");
         }
     }
@@ -721,12 +723,15 @@ mod tests {
         assert_eq!(profile.warp.skill, Some(1));
         assert!(!handle_demo_option_key(&key('e'), profile));
         assert!(handle_demo_option_key(&key('r'), profile));
+        assert!(handle_demo_option_key(&key('a'), profile));
         let screen = rendered(&state, 200, 40);
         for text in [
             "Recording: On",
             r#""-record""#,
             "Complevel: Auto (MBF21)",
             "Tics:      Auto (Long)",
+            "TAS:       On",
+            r#""-tas""#,
         ] {
             assert!(screen.contains(text), "{text} missing in:\n{screen}");
         }
@@ -737,5 +742,7 @@ mod tests {
         assert!(profile.recording);
         let screen = rendered(&state, 200, 40);
         assert!(screen.contains("Recording: Not supported"), "{screen}");
+        assert!(!screen.contains("TAS:"), "{screen}");
+        assert!(!handle_demo_option_key(&key('a'), &mut state.profiles[0]));
     }
 }

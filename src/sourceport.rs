@@ -1,5 +1,6 @@
 use log::{info, warn};
 use ratatui::{style::Styled, text::Line};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -8,6 +9,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::Command,
+    sync::LazyLock,
 };
 
 use crate::{
@@ -16,6 +18,10 @@ use crate::{
     screenshots::get_screenshots_folder,
     theme::Theme,
 };
+
+/// Major version in a file or folder name: 5 in "nugget-doom-5.0.0-win64"
+static STRICT_PORT_VERSION_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:woof|nugget-doom)[^/]*?(\d+)\.\d").unwrap());
 
 /// What `-longtics`, turning at full precision, does when recording a demo.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -247,6 +253,28 @@ impl Sourceport {
         let name = self.port_name();
         let has_any = |parts: &[&str]| parts.iter().any(|part| name.contains(part));
         self.supports_complevel() || (has_any(&DOOM_ONLY) && !has_any(&OTHER_GAMES))
+    }
+
+    /// Whether the port takes `-tas`. Woof before 16 and Nugget Doom before 6 quit on it, but
+    /// their version is only known if the executable or its folder is named with it.
+    pub fn supports_tas(&self) -> bool {
+        let name = self.port_name();
+        let min_version = match () {
+            _ if name.contains("dsda-doom") => return true,
+            _ if name.contains("woof") => 16,
+            _ if name.contains("nugget-doom") => 6,
+            _ => return false,
+        };
+        let folder = match self {
+            Sourceport::Executable(path) => Path::new(path).parent().and_then(Path::file_name),
+            Sourceport::Flatpak { .. } => None,
+        };
+        let folder = folder.map_or_else(String::new, |f| f.to_string_lossy().to_lowercase());
+        let version = [name, folder].iter().find_map(|name| {
+            let captures = STRICT_PORT_VERSION_REGEX.captures(name)?;
+            captures[1].parse::<u32>().ok()
+        });
+        version.is_none_or(|v| v >= min_version)
     }
 
     pub fn supports_mbf21(&self) -> bool {
@@ -638,6 +666,27 @@ mod tests {
             !flatpak("io.github.fabiangreffrath.Doom", Some("crispy-hexen")).supports_levelstat()
         );
         assert!(!flatpak("org.zdoom.UZDoom", None).supports_levelstat());
+    }
+
+    #[test]
+    fn tas_support() {
+        for (path, expected) in [
+            ("/usr/bin/dsda-doom", true),
+            ("/games/dsda-doom-0.30.2-linux-x86_64.appimage", true),
+            ("/usr/bin/woof", true),
+            ("/games/Woof-15.3.0-Linux.AppImage", false),
+            ("/games/Woof-16.0.0-Linux.AppImage", true),
+            ("/games/woof-win64-15.0.0/woof.exe", false),
+            ("/games/Nugget-Doom-5.0.0-win64/nugget-doom.exe", false),
+            ("/games/Nugget-Doom-6.1.0-Linux.AppImage", true),
+            ("/games/nugget-doom.exe", true),
+            ("/usr/bin/crispy-doom", false),
+            ("/usr/bin/prboom-plus", false),
+            ("/usr/bin/uzdoom", false),
+        ] {
+            let sourceport = Sourceport::Executable(path.into());
+            assert_eq!(sourceport.supports_tas(), expected, "{path}");
+        }
     }
 
     #[test]

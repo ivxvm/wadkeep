@@ -29,6 +29,8 @@ pub struct WarpOptions {
     /// Turning precision: `true` is long tics, `false` is short ones, also when not recording.
     /// `None` records with long ones if that doesn't change the demo format.
     pub longtics: Option<bool>,
+    /// Lifts the port's strict mode, which blocks rewind and such, when recording
+    pub tas: bool,
 }
 
 impl WarpOptions {

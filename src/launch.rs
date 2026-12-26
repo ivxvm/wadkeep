@@ -15,8 +15,8 @@ use std::{
 use crate::{
     State,
     demos::{
-        Demo, UNFINISHED_SUFFIX, demo_name, recorded_demos, save_demo_file, split_levelstat,
-        write_levelstat,
+        Demo, TAS_SUFFIX, UNFINISHED_SUFFIX, demo_name, recorded_demos, save_demo_file,
+        split_levelstat, write_levelstat,
     },
     helpers::{format_playtime, init_terminal, restore_terminal},
     levelstat::{LevelstatSession, clear_levelstat, note_finish_times, read_levelstat},
@@ -233,6 +233,9 @@ pub fn play_profile(state: &mut State, idx: usize, run: Run) -> Result<(), Strin
                 1 => session_stem.clone(),
                 _ => format!("{session_stem}, attempt {}", attempt + 1),
             };
+            if profile.records_tas() {
+                stem.push_str(TAS_SUFFIX);
+            }
             if levelstat.as_ref().is_some_and(Vec::is_empty) {
                 stem.push_str(UNFINISHED_SUFFIX);
             }

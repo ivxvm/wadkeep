@@ -17,6 +17,8 @@ const DEMO_EXTENSION: &str = "lmp";
 pub const RECORD_NAME: &str = "demo";
 /// No `:` in the time: Win32 rejects it in file names, so ports under Proton couldn't open the demo.
 const DEMO_DATE_FORMAT: &str = "%-d %b %Y, %H-%M-%S";
+/// In the name of a demo recorded with `-tas`, before `UNFINISHED_SUFFIX`.
+pub const TAS_SUFFIX: &str = " TAS";
 /// Ends the name of a demo in which no level was finished.
 pub const UNFINISHED_SUFFIX: &str = " X";
 
@@ -46,8 +48,8 @@ impl Demo {
             .unwrap_or(&self.path)
     }
 
-    /// Named after `recorded_at`, with or without an attempt number, `UNFINISHED_SUFFIX`
-    /// and a ` (n)` dedup suffix.
+    /// Named after `recorded_at`, with or without an attempt number, `TAS_SUFFIX`,
+    /// `UNFINISHED_SUFFIX` and a ` (n)` dedup suffix.
     pub fn has_default_name(&self) -> bool {
         let is_number = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
         let Some(rest) = self.stem().strip_prefix(&demo_name(self.recorded_at)) else {
@@ -63,6 +65,7 @@ impl Demo {
             }
             None => rest,
         };
+        let rest = rest.strip_prefix(TAS_SUFFIX).unwrap_or(rest);
         let rest = rest.strip_prefix(UNFINISHED_SUFFIX).unwrap_or(rest);
         rest.is_empty()
             || (rest.strip_prefix(" (").and_then(|r| r.strip_suffix(')'))).is_some_and(is_number)
@@ -301,6 +304,8 @@ mod tests {
             "18 Dec 2026, 14-03-22 X",
             "18 Dec 2026, 14-03-22, attempt 12 X",
             "18 Dec 2026, 14-03-22, attempt 1 X (2)",
+            "18 Dec 2026, 14-03-22 TAS",
+            "18 Dec 2026, 14-03-22, attempt 1 TAS X (2)",
         ] {
             assert!(demo(&target_dir.join(format!("{default}.lmp"))).has_default_name());
         }
@@ -309,6 +314,7 @@ mod tests {
             "18 Dec 2026, 14-03-22, attempt 1 (x)",
             "18 Dec 2026, 14-03-22 best",
             "18 Dec 2026, 14-03-22 X best",
+            "18 Dec 2026, 14-03-22 TAS best",
         ] {
             assert!(!demo(&target_dir.join(format!("{custom}.lmp"))).has_default_name());
         }

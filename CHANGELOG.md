@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- TAS (A) demo option, off by default: records with `-tas`, which lifts strict mode and so allows rewind and such. Shown only for sourceports that support it: dsda-doom, Woof 16+ and Nugget Doom 6+
+- Demos recorded with `-tas`, from the option or extra args, get "TAS" at the end of their name, before the "X" of those in which no level was finished
+
 ## [1.4.0] - 2026-12-25
 
 ### Added

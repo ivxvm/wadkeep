@@ -209,6 +209,9 @@ impl Profile {
                 {
                     argv.push(arg.into());
                 }
+                if records && self.records_tas() && !has_extra_arg("-tas") {
+                    argv.push("-tas".into());
+                }
                 if records && !has_extra_arg("-record") {
                     argv.extend(["-record".into(), RECORD_NAME.into()]);
                 }
@@ -397,6 +400,15 @@ impl Profile {
     pub fn supports_complevel(&self) -> bool {
         (self.sourceport.as_ref()).is_some_and(Sourceport::supports_complevel)
             && !self.iwad.as_deref().is_some_and(has_fixed_complevel)
+    }
+
+    pub fn supports_tas(&self) -> bool {
+        (self.sourceport.as_ref()).is_some_and(Sourceport::supports_tas)
+    }
+
+    /// Whether a recording gets `-tas`, from the warp's option or extra args.
+    pub fn records_tas(&self) -> bool {
+        (self.warp.tas && self.supports_tas()) || self.extra_args_list().iter().any(|a| a == "-tas")
     }
 
     pub fn supports_demos(&self) -> bool {
@@ -729,9 +741,22 @@ mod tests {
         profile.extra_args = None;
         profile.iwad = Some("/g/heretic.wad".into());
         assert_eq!(args(&profile, record), "-warp 7 -skill 3 -record demo");
+        profile.warp.tas = true;
+        assert_eq!(args(&profile, record), "-warp 7 -skill 3 -tas -record demo");
+        assert_eq!(args(&profile, warp), "-warp 7 -skill 3");
+        assert!(profile.records_tas());
+        profile.warp.tas = false;
+        assert!(!profile.records_tas());
+        profile.set_extra_args("-tas");
+        assert!(profile.records_tas());
+        assert_eq!(args(&profile, record), "-warp 7 -skill 3 -record demo -tas");
+        profile.extra_args = None;
         profile.sourceport = Some(Sourceport::Executable("/usr/bin/crispy-doom".into()));
         profile.iwad = Some("/g/doom2.wad".into());
-        profile.warp = WarpOptions::default();
+        profile.warp = WarpOptions {
+            tas: true,
+            ..Default::default()
+        };
         assert_eq!(args(&profile, record), "-warp 7 -skill 4 -record demo");
     }
 
