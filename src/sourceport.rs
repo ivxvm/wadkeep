@@ -297,6 +297,12 @@ impl Sourceport {
         .to_lowercase()
     }
 
+    pub fn is_zdoom_based(&self) -> bool {
+        const PORTS: [&str; 3] = ["zdoom", "zandronum", "vkdoom"];
+        let name = self.port_name();
+        PORTS.iter().any(|port| name.contains(port))
+    }
+
     /// "nugget" for nugget-doom.exe; of an unknown port, the first word of its name.
     pub fn short_name(&self) -> String {
         // "q-zandronum" comes before "zandronum", which it contains
@@ -728,6 +734,8 @@ mod tests {
         assert!(exe("/games/chocolate-doom.exe").supports_demos());
         assert!(!exe("/usr/bin/uzdoom").supports_demos());
         assert!(!exe("/opt/gzdoom/gzdoom").supports_demos());
+        assert!(exe("/opt/gzdoom/gzdoom").is_zdoom_based());
+        assert!(!exe("/usr/bin/dsda-doom").is_zdoom_based());
         assert!(flatpak("io.github.fabiangreffrath.Doom", None).supports_demos());
         assert!(
             flatpak(

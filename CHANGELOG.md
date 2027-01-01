@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - TAS (A) demo option, off by default: records with `-tas`, which lifts strict mode and so allows rewind and such. Shown only for sourceports that support it: dsda-doom, Woof 16+ and Nugget Doom 6+
 - Demos recorded with `-tas`, from the option or extra args, get "TAS" at the end of their name, before the "X" of those in which no level was finished
+- Warp screen lists maps of pk3 files, with level names and par times, including maps with 3-digit numbers and, for ZDoom-based sourceports, ones without a number such as HUBMAP.
+- Monster, item and secret totals of maps in UDMF and Hexen formats
+- With ZDoom-based sourceports, monster, item and secret totals follow their rules: actors defined in DECORATE and ZSCRIPT are counted, and so are lost souls
+- Level names defined in LANGUAGE are shown, in WADs too
 
 ## [1.4.0] - 2026-12-25
 

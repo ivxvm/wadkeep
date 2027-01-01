@@ -1,26 +1,28 @@
 use crustywad::Wad;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::{path::Path, sync::LazyLock};
+use std::sync::LazyLock;
 
 use crate::{
     complevel::Complevel,
     game::{Game, iwad_game},
+    helpers::natural_cmp,
+    maptexts::is_wad,
+    pk3::{is_pk3, open_pk3, pk3_maps},
 };
 
 static MAP_LUMP_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(MAP\d\d|E\dM\d)$").unwrap());
+    LazyLock::new(|| Regex::new(r"^(MAP\d\d|MAP[1-9]\d\d|E\dM\d)$").unwrap());
 static EPISODE_MAP_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^E(\d)M(\d)$").unwrap());
 
 pub const DEFAULT_SKILL: u8 = 4; // Ultra-Violence, what most runs are played on
 pub const SKILLS: std::ops::RangeInclusive<u8> = 1..=5;
-/// Digits typed for a map: "15" is MAP15, or E1M5 in episodic games
-pub const MAX_INPUT_LEN: usize = 2;
-
 /// Warp screen choices, kept per profile; only the warp screen uses them.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WarpOptions {
+    /// Digits typed for a map: "15" is MAP15, or E1M5 in episodic games. For a map without
+    /// a number, which can only be selected from the list, its name.
     pub input: String,
     /// `None` leaves it to the port, or to `Profile::wad_complevel` when recording
     pub complevel: Option<Complevel>,
@@ -34,15 +36,36 @@ pub struct WarpOptions {
 }
 
 impl WarpOptions {
-    /// Ignored once the input is full.
-    pub fn type_digit(&mut self, digit: char) {
-        if self.input.chars().count() < MAX_INPUT_LEN {
+    /// Ignored once the input has as many digits as the longest number in `maps`, at least 2.
+    pub fn type_digit(&mut self, digit: char, maps: &[String]) {
+        if self.is_map_name() {
+            self.input.clear();
+        }
+        let has_long_numbers = (maps.iter()).any(|m| is_map_lump(m) && m.len() > "MAP99".len());
+        let max_len = if has_long_numbers { 3 } else { 2 };
+        if self.input.len() < max_len {
             self.input.push(digit);
         }
     }
 
-    /// Sets `input` to what selects `map`: "7" for MAP07, "15" for E1M5.
+    /// Erases the last digit, or a whole map name.
+    pub fn erase(&mut self) {
+        match self.is_map_name() {
+            true => self.input.clear(),
+            false => _ = self.input.pop(),
+        }
+    }
+
+    fn is_map_name(&self) -> bool {
+        self.input.contains(|c: char| !c.is_ascii_digit())
+    }
+
+    /// Sets `input` to what selects `map`: "7" for MAP07, "15" for E1M5, "HUBMAP" for HUBMAP.
     pub fn select(&mut self, map: &str) {
+        if !is_map_lump(map) {
+            self.input = map.to_string();
+            return;
+        }
         let digits: String = map.chars().filter(char::is_ascii_digit).collect();
         self.input = match map.starts_with("MAP") {
             true => digits.trim_start_matches('0').to_string(),
@@ -52,6 +75,9 @@ impl WarpOptions {
 
     /// The map `input` stands for, in the naming `maps` use; it may be missing from them.
     pub fn map(&self, maps: &[String]) -> Option<String> {
+        if self.is_map_name() {
+            return Some(self.input.clone());
+        }
         let digits: Vec<u32> = self.input.chars().filter_map(|c| c.to_digit(10)).collect();
         if has_episodes(maps) {
             match digits[..] {
@@ -71,6 +97,7 @@ pub fn has_episodes(maps: &[String]) -> bool {
     maps.iter().any(|m| EPISODE_MAP_REGEX.is_match(m))
 }
 
+/// Whether `name` is of a map with a number, which `-warp` takes.
 pub fn is_map_lump(name: &str) -> bool {
     MAP_LUMP_REGEX.is_match(name)
 }
@@ -81,19 +108,36 @@ pub fn wad_maps(wad: &Wad) -> Vec<String> {
         .map(|l| l.name().to_string())
         .filter(|name| is_map_lump(name))
         .collect();
-    maps.sort();
-    maps.dedup();
+    sort_maps(&mut maps);
     maps
 }
 
-pub fn read_wad_maps(path: &str) -> Vec<String> {
-    Wad::from_path_mapped(Path::new(path))
-        .map(|wad| wad_maps(&wad))
-        .unwrap_or_default()
+/// By number, then those without one by name. Removes duplicates.
+pub fn sort_maps(maps: &mut Vec<String>) {
+    maps.sort_by(|a, b| {
+        (!is_map_lump(a))
+            .cmp(&!is_map_lump(b))
+            .then_with(|| natural_cmp(a, b))
+    });
+    maps.dedup();
 }
 
-/// `-warp` arguments; `map` is one of `wad_maps`.
+/// Maps in a WAD or pk3, sorted; empty for other files and unreadable ones.
+pub fn read_maps(path: &str) -> Vec<String> {
+    if is_wad(path) {
+        Wad::from_path_mapped(path).map_or_else(|_| Vec::new(), |wad| wad_maps(&wad))
+    } else if is_pk3(path) {
+        open_pk3(path).map_or_else(Vec::new, |mut pk3| pk3_maps(&mut pk3))
+    } else {
+        Vec::new()
+    }
+}
+
+/// Arguments to start at `map`. Only ZDoom-based ports have `+map`, as they do maps without a number.
 pub fn warp_args(map: &str) -> Vec<String> {
+    if !is_map_lump(map) {
+        return vec!["+map".to_string(), map.to_string()];
+    }
     let mut args = vec!["-warp".to_string()];
     match EPISODE_MAP_REGEX.captures(map) {
         Some(c) => args.extend([c[1].to_string(), c[2].to_string()]),
@@ -153,8 +197,8 @@ mod tests {
         assert_eq!(options("2").map(&heretic).as_deref(), Some("E2M1"));
 
         let mut typed = options("1");
-        typed.type_digit('5');
-        typed.type_digit('3');
+        typed.type_digit('5', &doom2);
+        typed.type_digit('3', &doom2);
         assert_eq!(typed.input, "15");
 
         let mut selected = options("");
@@ -166,7 +210,33 @@ mod tests {
     }
 
     #[test]
+    fn long_numbers_and_names() {
+        let mut maps: Vec<String> = ["REFUGE", "MAP116", "HUBMAP", "MAP20", "MAP20"]
+            .map(String::from)
+            .into();
+        sort_maps(&mut maps);
+        assert_eq!(maps, ["MAP20", "MAP116", "HUBMAP", "REFUGE"]);
+
+        let mut warp = options("");
+        for map in &maps {
+            warp.select(map);
+            assert_eq!(warp.map(&maps).as_ref(), Some(map));
+        }
+        for digit in "1167".chars() {
+            warp.type_digit(digit, &maps);
+        }
+        assert_eq!(warp.input, "116");
+        warp.erase();
+        assert_eq!(warp.input, "11");
+        warp.select("HUBMAP");
+        warp.erase();
+        assert_eq!(warp.input, "");
+    }
+
+    #[test]
     fn args() {
+        assert_eq!(warp_args("MAP116"), ["-warp", "116"]);
+        assert_eq!(warp_args("HUBMAP"), ["+map", "HUBMAP"]);
         assert_eq!(warp_args("MAP15"), ["-warp", "15"]);
         assert_eq!(warp_args("MAP07"), ["-warp", "7"]);
         assert_eq!(warp_args("E1M5"), ["-warp", "1", "5"]);

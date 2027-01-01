@@ -1,10 +1,10 @@
 use crustywad::Wad;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 use crate::{
     game::{Game, iwad_game},
     maptexts::is_wad,
+    pk3::{is_pk3, open_pk3, root_lumps},
 };
 
 /// Engine behavior a WAD is made for, which demos are tied to.
@@ -67,12 +67,19 @@ pub fn has_fixed_complevel(iwad: &str) -> bool {
     matches!(iwad_game(iwad), Game::Heretic | Game::Hexen)
 }
 
-/// From the COMPLVL lump of the last of `paths` that has one, as later WADs override earlier.
+/// From the COMPLVL lump of the last of `paths` that has one, as later files override earlier.
 pub fn read_wad_complevel<'a>(
     paths: impl DoubleEndedIterator<Item = &'a str>,
 ) -> Option<Complevel> {
-    paths.rev().filter(|path| is_wad(path)).find_map(|path| {
-        let wad = Wad::from_path_mapped(Path::new(path)).ok()?;
+    paths.rev().find_map(|path| {
+        if is_pk3(path) {
+            let (_, data) = root_lumps(&mut open_pk3(path)?, &["COMPLVL"]).pop()?;
+            return Some(parse_complevel(&data));
+        }
+        if !is_wad(path) {
+            return None;
+        }
+        let wad = Wad::from_path_mapped(path).ok()?;
         let lump = wad.lumps().iter().rfind(|l| l.name() == "COMPLVL")?;
         Some(parse_complevel(wad.lump_data(lump)))
     })?

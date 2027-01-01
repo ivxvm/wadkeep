@@ -7,7 +7,7 @@ use std::{fs, io, path::Path, sync::LazyLock};
 const LEVELSTAT_FILE: &str = "levelstat.txt";
 
 static LINE_MAP_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*(MAP\d\d|E\dM\d)").unwrap());
+    LazyLock::new(|| Regex::new(r"^\s*(MAP\d{2,3}|E\dM\d)").unwrap());
 
 /// The port's levelstat output for one session, lines kept verbatim.
 #[derive(Debug, Clone, Serialize, Deserialize)]

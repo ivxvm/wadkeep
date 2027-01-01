@@ -13,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod actors;
 mod archive;
 mod cli;
 mod complevel;
@@ -25,13 +26,16 @@ mod levelstat;
 mod logging;
 mod mapstats;
 mod maptexts;
+mod pk3;
 mod profile;
 mod screens;
 mod screenshots;
 mod sourceport;
 mod theme;
 mod titles;
+mod udmf;
 mod warp;
+mod zdoom_actors;
 use archive::ArchivedProfile;
 use components::{confirmation::Confirmation, file_explorer::*, text_input::TextInput};
 use helpers::*;
@@ -88,8 +92,12 @@ struct State {
     /// In seconds, by map lump name
     #[serde(skip)]
     warp_map_pars: std::collections::HashMap<String, u32>,
+    /// `None` if the game doesn't count them
     #[serde(skip)]
-    warp_map_stats: std::collections::HashMap<String, mapstats::MapStats>,
+    warp_counted_things: Option<mapstats::CountedThings>,
+    /// By map lump name, read as each map is selected; `None` if they can't be known
+    #[serde(skip)]
+    warp_map_stats: std::collections::HashMap<String, Option<mapstats::MapStats>>,
     /// Maps in the active profile's demos, by demo path
     #[serde(skip)]
     warp_demo_maps: std::collections::HashMap<String, std::collections::HashSet<String>>,

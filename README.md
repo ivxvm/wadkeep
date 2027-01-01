@@ -10,7 +10,7 @@
 * Demo recording and playback, support for adding external demos to profile
 * Transfer screenshots automatically to specified folder, with per-profile subfolder
 * Simple general stats + extended levelstat for supporting sourceports
-* Warp with list of levels and custom level names parsed from input files
+* Warp with list of levels and custom level names parsed from input files, both WAD and PK3
 * Launching the setup tool of sourceports that ship one, such as Chocolate and Crispy
 * Customizable commandline to add exotic options when needed (such as `-hhever`)
 * Umu-launcher support with Proton version picker, for Windows builds of sourceports

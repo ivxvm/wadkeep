@@ -38,6 +38,7 @@ educe = { version = "0.8.2", default-features = false, features = ["Default"] }
 log = "0.4.35"
 fern = "0.7.1"
 shlex = "2.0.1"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # Read the optimization guideline for more details: https://ratatui.rs/recipes/apps/release-your-app/#optimizations
 [profile.release]

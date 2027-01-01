@@ -20,7 +20,7 @@ use crate::{
     levelstat::{LevelstatSession, levelstat_map},
     maptexts::is_wad,
     sourceport::{Longtics, Sourceport},
-    warp::{DEFAULT_SKILL, WarpOptions, is_map_lump, read_wad_maps, wad_maps, warp_args},
+    warp::{DEFAULT_SKILL, WarpOptions, is_map_lump, read_maps, wad_maps, warp_args},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -67,8 +67,7 @@ pub struct Profile {
     pub title: Option<String>,
     /// Persisted so the list can show titles without scanning every profile's WADs on startup.
     pub computed_title: String,
-    /// Map lump names of the primary WAD, else the IWAD; persisted for the same reason.
-    /// Empty if unknown, e.g. with a pk3, whose maps aren't read.
+    /// As `Profile::warp_maps` gives them; persisted for the same reason.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub maps: Vec<String>,
     pub sourceport: Option<Sourceport>,
@@ -126,10 +125,7 @@ impl Profile {
         };
         self.primary_file = file.clone();
         self.primary_wad = wad;
-        self.maps = match (&self.primary_file, &self.primary_wad) {
-            (Some(_), None) => Vec::new(),
-            _ => self.warp_maps().1,
-        };
+        self.maps = self.warp_maps().1;
         self.wad_complevel =
             read_wad_complevel(self.iwad.iter().chain(&self.files).map(String::as_str));
         self.is_initialized = true;
@@ -447,16 +443,19 @@ impl Profile {
         Some((completed_count, self.maps.len()))
     }
 
-    /// Maps to warp to and the file they were read from: the primary WAD, else the IWAD.
-    /// A pk3's maps aren't read.
+    /// Maps to warp to and the file they were read from: the first WAD or pk3 with maps, else
+    /// the IWAD.
     pub fn warp_maps(&self) -> (Option<&str>, Vec<String>) {
-        match (&self.primary_file, &self.primary_wad) {
-            (Some(file), Some(wad)) => (Some(file), wad_maps(wad)),
-            _ => match &self.iwad {
-                Some(iwad) => (Some(iwad), read_wad_maps(iwad)),
-                None => (None, Vec::new()),
-            },
+        if let (Some(file), Some(wad)) = (&self.primary_file, &self.primary_wad) {
+            return (Some(file), wad_maps(wad));
         }
+        let mut with_maps = (self.files.iter())
+            .map(|file| (Some(file.as_str()), read_maps(file)))
+            .filter(|(_, maps)| !maps.is_empty());
+        with_maps.next().unwrap_or_else(|| {
+            let iwad = self.iwad.as_deref();
+            (iwad, iwad.map(read_maps).unwrap_or_default())
+        })
     }
 
     pub fn display_title(&self) -> &str {
@@ -623,6 +622,7 @@ pub fn sort_profiles(state: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pk3::tests::{wad_bytes, write_pk3};
 
     #[test]
     fn never_played_profiles_are_sorted_first() {
@@ -873,6 +873,18 @@ mod tests {
             find_primary_game_file(std::slice::from_ref(&pk3)).0,
             Some(pk3)
         );
+
+        // The first file is a pk3 without maps, so they're from the one after it
+        let mod_pk3 = dir.join("mod.pk3");
+        let maps_pk3 = dir.join("maps.pk3");
+        write_pk3(&mod_pk3, &[("ZSCRIPT", b"")]);
+        write_pk3(&maps_pk3, &[("maps/HUBMAP.wad", &wad_bytes(&["MAP01"]))]);
+        profile.files = [&mod_pk3, &maps_pk3]
+            .map(|p| p.display().to_string())
+            .into();
+        profile.invalidate();
+        assert_eq!(profile.maps, ["HUBMAP"]);
+        assert_eq!(profile.warp_maps().0, maps_pk3.to_str());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

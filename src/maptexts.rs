@@ -1,6 +1,5 @@
 //! Level names and par times for the warp screen, from the IWAD and the profile's files in
-//! load order, along with DEHACKED changes to things.
-//! A pk3's are not read.
+//! load order, along with what they say about things.
 
 use crustywad::Wad;
 use regex::Regex;
@@ -12,7 +11,9 @@ use std::{
 };
 
 use crate::{
+    actors::{Actor, parse_actors, parse_ednums},
     game::{Game, has_builtin_names, iwad_game},
+    pk3::{Pk3, open_pk3, pk3_maps, read_file, root_lumps, root_wads},
     warp::is_map_lump,
 };
 
@@ -25,9 +26,21 @@ static UMAPINFO_ENTRY_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)\bmap\s+(\w+)\s*\{([^}]*)\}").unwrap());
 static UMAPINFO_LEVELNAME_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\blevelname\s*=\s*"((?:[^"\\]|\\.)*)""#).unwrap());
-/// `map MAP01 "Entryway"`, also with a `{` after it as in ZMAPINFO; `lookup` names don't match
-static MAPINFO_ENTRY_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?im)^\s*map\s+(\w+)\s+"((?:[^"\\]|\\.)*)""#).unwrap());
+/// `map MAP01 "Entryway"` or `map MAP01 lookup HUSTR_1`, also with a `{` after it as in ZMAPINFO
+static MAPINFO_ENTRY_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?im)^\s*map\s+(\w+)\s+(?:"((?:[^"\\]|\\.)*)"|lookup\b[\s,]*"?(\w+))"#).unwrap()
+});
+static INCLUDE_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?im)^\s*#?include\s+"?([^"\s]+)"#).unwrap());
+/// `[enu default]`, or `KEY = "text";` with the text possibly in several quoted parts
+static LANGUAGE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\[([^\]"]*)\]|(\w+)\s*=\s*((?:"(?:[^"\\]|\\.)*"\s*)+);"#).unwrap()
+});
+static QUOTED_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap());
+/// Text color: `\cg` or `\c[gold]`
+static COLOR_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\\c(?:\[[^\]]*\]|[^\[])").unwrap());
 static DEHACKED_TEXT_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^text\s+(\d+)\s+(\d+)").unwrap());
 /// Quoted text, a map's start, or its par time in seconds: `partime = 30` in UMAPINFO, `par 30`
@@ -103,6 +116,11 @@ fn builtin_pars(game: Game) -> Vec<(String, u32)> {
     }
 }
 
+/// Lumps `Found::add_lump` reads.
+const TEXT_LUMPS: [&str; 7] = [
+    "UMAPINFO", "ZMAPINFO", "MAPINFO", "LANGUAGE", "DEHACKED", "DECORATE", "ZSCRIPT",
+];
+
 /// Names and par times found in one kind of source, later files overriding earlier ones.
 #[derive(Default)]
 struct Found {
@@ -114,7 +132,11 @@ struct Found {
     zmapinfo_pars: HashMap<String, u32>,
     mapinfo_pars: HashMap<String, u32>,
     dehacked_pars: HashMap<String, u32>,
+    /// Texts by uppercase key, which ZMAPINFO and MAPINFO names refer to as "$KEY"
+    language: HashMap<String, String>,
     thing_patches: Vec<ThingPatch>,
+    actors: Vec<Actor>,
+    ednums: Vec<(u16, String)>,
 }
 
 impl Found {
@@ -142,25 +164,107 @@ impl Found {
 
     fn add_wad(&mut self, wad: &Wad, game: Game) {
         for lump in wad.lumps() {
-            let text = || String::from_utf8_lossy(wad.lump_data(lump)).into_owned();
-            match lump.name().to_ascii_uppercase().as_str() {
-                "UMAPINFO" => {
-                    self.umapinfo.extend(parse_umapinfo(&text()));
-                    self.umapinfo_pars.extend(parse_pars(&text(), false));
-                }
-                "ZMAPINFO" => {
-                    self.zmapinfo.extend(parse_mapinfo(&text(), false));
-                    self.zmapinfo_pars.extend(parse_pars(&text(), false));
-                }
-                "MAPINFO" => {
-                    self.mapinfo.extend(parse_mapinfo(&text(), true));
-                    self.mapinfo_pars.extend(parse_pars(&text(), true));
-                }
-                "DEHACKED" => self.add_dehacked(parse_dehacked(&text()), game),
-                _ => {}
+            let name = lump.name().to_ascii_uppercase();
+            if TEXT_LUMPS.contains(&name.as_str()) {
+                let text = String::from_utf8_lossy(wad.lump_data(lump)).into_owned();
+                let mut read_lump = |name: &str| {
+                    let lump = (wad.lumps().iter()).rfind(|l| l.name().eq_ignore_ascii_case(name));
+                    Some(wad.lump_data(lump?).to_vec())
+                };
+                self.add_lump(&name, &with_includes(&name, text, &mut read_lump), game);
             }
         }
     }
+
+    fn add_pk3(&mut self, pk3: &mut Pk3, game: Game) {
+        for wad in root_wads(pk3) {
+            self.add_wad(&wad, game);
+        }
+        for (name, data) in root_lumps(pk3, &TEXT_LUMPS) {
+            let text = String::from_utf8_lossy(&data).into_owned();
+            let text = with_includes(&name, text, &mut |path| read_file(pk3, path));
+            self.add_lump(&name, &text, game);
+        }
+    }
+
+    fn add_lump(&mut self, name: &str, text: &str, game: Game) {
+        match name {
+            "UMAPINFO" => {
+                self.umapinfo.extend(parse_umapinfo(text));
+                self.umapinfo_pars.extend(parse_pars(text, false));
+            }
+            "ZMAPINFO" => {
+                self.zmapinfo.extend(parse_mapinfo(text, false));
+                self.zmapinfo_pars.extend(parse_pars(text, false));
+                self.ednums
+                    .extend(parse_ednums(&strip_comments(text, false)));
+            }
+            "MAPINFO" => {
+                self.mapinfo.extend(parse_mapinfo(text, true));
+                self.mapinfo_pars.extend(parse_pars(text, true));
+                self.ednums
+                    .extend(parse_ednums(&strip_comments(text, true)));
+            }
+            "DECORATE" | "ZSCRIPT" => self.actors.extend(parse_actors(text)),
+            "LANGUAGE" => self.language.extend(parse_language(text)),
+            "DEHACKED" => self.add_dehacked(parse_dehacked(text), game),
+            _ => {}
+        }
+    }
+}
+
+/// `text` of the file at `path` followed by the files it includes, and the ones they do.
+fn with_includes(
+    path: &str,
+    text: String,
+    read_file: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+) -> String {
+    let mut result = String::new();
+    let mut seen = HashSet::new();
+    let mut pending = vec![(path.to_string(), text)];
+    while let Some((path, text)) = pending.pop() {
+        for caps in INCLUDE_REGEX.captures_iter(&strip_comments(&text, false)) {
+            let included = included_path(&path, &caps[1]);
+            if seen.insert(included.to_ascii_lowercase())
+                && let Some(data) = read_file(&included)
+            {
+                pending.push((included, String::from_utf8_lossy(&data).into_owned()));
+            }
+        }
+        result.push_str(&text);
+        result.push('\n');
+    }
+    result
+}
+
+/// Paths starting with `./` or `../` are relative to the including file, others to the root.
+fn included_path(from: &str, path: &str) -> String {
+    if !path.starts_with("./") && !path.starts_with("../") {
+        return path.trim_start_matches('/').to_string();
+    }
+    let mut parts: Vec<&str> = from.split('/').collect();
+    parts.pop();
+    for part in path.split('/') {
+        match part {
+            "." => {}
+            ".." => _ = parts.pop(),
+            part => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+/// Replaces names like "$KEY" with their texts, leaving out those without one.
+fn look_up_names(
+    names: HashMap<String, String>,
+    language: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    (names.into_iter())
+        .filter_map(|(map, name)| match name.strip_prefix('$') {
+            Some(key) => Some((map, language.get(&key.to_ascii_uppercase())?.clone())),
+            None => Some((map, name)),
+        })
+        .collect()
 }
 
 /// The map a DEHACKED string names, if any.
@@ -188,6 +292,10 @@ pub struct MapTexts {
     /// In seconds
     pub pars: HashMap<String, u32>,
     pub thing_patches: Vec<ThingPatch>,
+    /// Defined in DECORATE and ZSCRIPT
+    pub actors: Vec<Actor>,
+    /// `(type number, class)` set in MAPINFO
+    pub ednums: Vec<(u16, String)>,
 }
 
 pub fn is_wad(path: &str) -> bool {
@@ -214,6 +322,12 @@ pub fn read_map_texts(iwad: Option<&str>, files: &[String]) -> MapTexts {
                         let lumps = wad.lumps().iter().map(|l| l.name());
                         replaced_maps.extend(lumps.filter(|l| is_map_lump(l)).map(String::from));
                     }
+                }
+            }
+            Some("pk3") => {
+                if let Some(mut pk3) = open_pk3(path) {
+                    found.add_pk3(&mut pk3, game);
+                    replaced_maps.extend(pk3_maps(&mut pk3));
                 }
             }
             Some("deh" | "bex" | "hhe") => {
@@ -246,8 +360,8 @@ pub fn read_map_texts(iwad: Option<&str>, files: &[String]) -> MapTexts {
         .collect();
     for source in [
         found.dehacked,
-        found.mapinfo,
-        found.zmapinfo,
+        look_up_names(found.mapinfo, &found.language),
+        look_up_names(found.zmapinfo, &found.language),
         found.umapinfo,
     ] {
         names.extend(source);
@@ -261,6 +375,8 @@ pub fn read_map_texts(iwad: Option<&str>, files: &[String]) -> MapTexts {
         names,
         pars,
         thing_patches: found.thing_patches,
+        actors: found.actors,
+        ednums: found.ednums,
     }
 }
 
@@ -278,12 +394,44 @@ fn parse_umapinfo(text: &str) -> Vec<(String, String)> {
 }
 
 /// `(map, name)` from MAPINFO (Hexen's and ZDoom's old format, where `;` starts a comment)
-/// or ZMAPINFO. Hexen numbers maps: `map 1` is MAP01.
+/// or ZMAPINFO. Hexen numbers maps: `map 1` is MAP01. Names to look up in LANGUAGE are "$KEY".
 fn parse_mapinfo(text: &str, semicolon_comments: bool) -> Vec<(String, String)> {
     let text = strip_comments(text, semicolon_comments);
     (MAPINFO_ENTRY_REGEX.captures_iter(&text))
-        .map(|entry| (normalize_map(&entry[1]), unescape(&entry[2])))
+        .map(|entry| {
+            let name = match entry.get(3) {
+                Some(key) => format!("${}", key.as_str()),
+                None => unescape(&entry[2]),
+            };
+            (normalize_map(&entry[1]), name)
+        })
         .collect()
+}
+
+/// `(key, text)` of a LANGUAGE lump's English and default texts, English last to override.
+fn parse_language(text: &str) -> Vec<(String, String)> {
+    let text = strip_comments(text, false);
+    let (mut is_english, mut is_default) = (false, false);
+    let (mut english, mut default) = (Vec::new(), Vec::new());
+    for caps in LANGUAGE_REGEX.captures_iter(&text) {
+        if let Some(languages) = caps.get(1) {
+            let languages = languages.as_str().to_ascii_lowercase();
+            is_english = languages.split_whitespace().any(|l| l.starts_with("en"));
+            is_default = languages.split_whitespace().any(|l| l == "default");
+            continue;
+        }
+        let value: String = (QUOTED_REGEX.captures_iter(&caps[3]))
+            .map(|part| unescape(&part[1]))
+            .collect();
+        let entry = (caps[2].to_ascii_uppercase(), value);
+        if is_english {
+            english.push(entry);
+        } else if is_default {
+            default.push(entry);
+        }
+    }
+    default.extend(english);
+    default
 }
 
 /// `(map, seconds)` from UMAPINFO, MAPINFO or ZMAPINFO.
@@ -413,7 +561,9 @@ fn normalize_map(map: &str) -> String {
     }
 }
 
+/// Also removes colors.
 fn unescape(text: &str) -> String {
+    let text = COLOR_REGEX.replace_all(text, "");
     let mut result = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
@@ -576,6 +726,7 @@ const HERETIC: [[&str; 9]; 5] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pk3::tests::{wad_bytes, write_pk3};
 
     fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
         items
@@ -622,7 +773,11 @@ mod tests {
         "#;
         assert_eq!(
             parse_mapinfo(zmapinfo, false),
-            pairs(&[("MAP01", "Entry; with semicolon"), ("E1M1", "Hangar Redux")])
+            pairs(&[
+                ("MAP01", "Entry; with semicolon"),
+                ("MAP02", "$HUSTR_2"),
+                ("E1M1", "Hangar Redux")
+            ])
         );
     }
 
@@ -727,6 +882,57 @@ mod tests {
             Some("E2M3")
         );
         assert_eq!(dehacked_key_map("QUITMSG", Game::Doom2), None);
+    }
+
+    #[test]
+    fn language() {
+        let text = r#"
+            [fr] ONE = "Un";
+            [enu default]
+            one = "\cgThe " // Comment; with = "text";
+                "\c[gold]First";
+            [default] ONE = "Default"; TWO = "[Two]";
+        "#;
+        let language: HashMap<String, String> = parse_language(text).into_iter().collect();
+        let expected = pairs(&[("ONE", "The First"), ("TWO", "[Two]")]);
+        assert_eq!(language, expected.into_iter().collect());
+    }
+
+    #[test]
+    fn pk3_names_and_pars() {
+        let path = std::env::temp_dir().join(format!("wadkeep-texts-{}.pk3", std::process::id()));
+        let map = wad_bytes(&["MAP01"]);
+        write_pk3(
+            &path,
+            &[
+                ("maps/MAP01.wad", &map),
+                ("maps/MAP116.wad", &map),
+                ("zscript.zs", b"#include \"./zs/a.zs\""),
+                ("zs/a.zs", b"#include \"../ZS/b.zs\"\n#include \"./a.zs\""),
+                ("zs/b.zs", b"class Brute : Actor {}"),
+                (
+                    "MAPINFO.main",
+                    b"include \"info/more.txt\"\nmap MAP01 lookup ONE { par = 90 }",
+                ),
+                (
+                    "info/More.txt",
+                    b"DoomEdNums {\n30001 = Brute }\nmap MAP116 \"$LONG\" {}\nmap HUBMAP \"Hub\" {}",
+                ),
+                (
+                    "LANGUAGE.txt",
+                    b"[enu default] ONE = \"First\"; LONG = \"Far\";",
+                ),
+            ],
+        );
+        let files = [path.display().to_string()];
+        let texts = read_map_texts(Some("/missing/doom2.wad"), &files);
+        assert_eq!(texts.ednums, [(30001, "brute".to_string())]);
+        assert_eq!(texts.actors.len(), 1);
+        for (map, name) in [("MAP01", "First"), ("MAP116", "Far"), ("HUBMAP", "Hub")] {
+            assert_eq!(texts.names[map], name);
+        }
+        assert_eq!(texts.pars["MAP01"], 90);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! Monster, item and secret totals for the warp screen, as single player ports count them.
-//! Only maps in Doom's binary format are read, not Hexen's or UDMF ones.
+//! Monster, item and secret totals for the warp screen, as single player ports count them when
+//! a map starts.
 
 use crustywad::{
     Wad,
@@ -8,12 +8,15 @@ use crustywad::{
 use std::collections::{BTreeMap, HashMap};
 
 use crate::{
+    actors::{add_actors, builtin_actors, counted_actors, ednum_class, patch_actor},
     game::{Game, iwad_game},
-    maptexts::{ThingPatch, is_wad},
-    warp::is_map_lump,
+    maptexts::{MapTexts, ThingPatch, is_wad},
+    pk3::{is_pk3, open_pk3, read_pk3_map},
+    udmf::read_udmf,
 };
 
 const THING_SIZE: usize = 10;
+const HEXEN_THING_SIZE: usize = 20;
 const SECTOR_SIZE: usize = 26;
 
 // Thing flags
@@ -22,6 +25,8 @@ const FRIEND: u16 = 0x80;
 /// Set by editors that fill unused bits with junk, making the extended ones meaningless
 const RESERVED: u16 = 0x100;
 const VANILLA_FLAGS: u16 = 0x1f;
+const HEXEN_SINGLE_PLAYER: u16 = 0x100;
+const HEXEN_FRIEND: u16 = 0x2000;
 
 // DEHACKED thing bits
 const COUNTKILL_BIT: i64 = 0x0040_0000;
@@ -33,20 +38,40 @@ const HERETIC_REMOVED_THING: u32 = 88;
 
 const SECRET_SECTOR: u16 = 9;
 const BOOM_SECRET_BIT: u16 = 0x80;
+/// In maps with ZDoom's sector types, which Hexen's format and most UDMF ones use
+const ZDOOM_SECRET_BIT: u16 = 0x400;
 
 /// What a thing adds to on the intermission screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Counted {
+pub enum Counted {
     Monster,
     Item,
+    Secret,
 }
 
-/// Monsters and items are by skill: easy ones, medium, hard ones.
+/// By the type number maps use.
+pub type CountedThings = HashMap<u16, Counted>;
+
+/// A thing on a map.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapThing {
+    pub id: u16,
+    /// Whether it appears on each skill
+    pub skills: [bool; 5],
+    pub is_single_player: bool,
+    pub is_friend: bool,
+    /// Never counted as a monster or an item
+    pub is_uncounted: bool,
+    /// Counted as a secret, to be picked up
+    pub is_secret: bool,
+}
+
+/// By skill, from the first one.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapStats {
-    monsters: [usize; 3],
-    items: [usize; 3],
-    pub secrets: usize,
+    monsters: [usize; 5],
+    items: [usize; 5],
+    secrets: [usize; 5],
 }
 
 impl MapStats {
@@ -57,60 +82,105 @@ impl MapStats {
     pub fn items(&self, skill: u8) -> usize {
         self.items[skill_index(skill)]
     }
+
+    pub fn secrets(&self, skill: u8) -> usize {
+        self.secrets[skill_index(skill)]
+    }
 }
 
 fn skill_index(skill: u8) -> usize {
-    match skill {
-        0..=2 => 0,
-        3 => 1,
-        _ => 2,
-    }
+    usize::from(skill.clamp(1, 5)) - 1
 }
 
-/// Totals of each map by lump name, from the last file that has it. `patches` are the
-/// DEHACKED changes to things; extra args say how a Heretic one numbers them.
+/// What counts in the port, `None` for games that don't count anything. Extra args say how a
+/// Heretic DEHACKED patch numbers things.
+pub fn read_counted_things(
+    iwad: Option<&str>,
+    texts: &MapTexts,
+    extra_args: &[String],
+    is_zdoom_based: bool,
+) -> Option<CountedThings> {
+    let counted = counted_things(iwad?, &texts.thing_patches, extra_args)?;
+    if !is_zdoom_based {
+        return Some(counted);
+    }
+    let is_heretic = iwad_game(iwad?) == Game::Heretic;
+    let mut actors = builtin_actors(is_heretic);
+    let ids = match is_heretic {
+        true => &HERETIC_THING_IDS[..],
+        false => &DOOM_THING_IDS[..],
+    };
+    let patches: Vec<(&ThingPatch, Option<String>)> = (texts.thing_patches.iter())
+        .map(|patch| {
+            let id = (patch.number as usize)
+                .checked_sub(1)
+                .and_then(|i| ids.get(i));
+            let class = id.and_then(|id| ednum_class(&actors, *id));
+            (patch, class.map(String::from))
+        })
+        .collect();
+    add_actors(&mut actors, &texts.actors, &texts.ednums);
+    for (patch, class) in patches {
+        let (ednum, counted) = match patch.key.as_str() {
+            "id #" => (patch.value.parse().ok(), None),
+            "bits" | "bits 1" /* Heretic */ => (None, Some(counted_by_bits(&patch.value))),
+            _ => continue,
+        };
+        patch_actor(&mut actors, patch.number, class.as_deref(), ednum, counted);
+    }
+    Some(counted_actors(&actors))
+}
+
+/// Totals of `map` from the last file that has it, `None` if its format isn't known.
 pub fn read_map_stats(
     iwad: Option<&str>,
     files: &[String],
-    patches: &[ThingPatch],
-    extra_args: &[String],
-) -> HashMap<String, MapStats> {
-    let mut stats = HashMap::new();
-    let Some(counted) = iwad.and_then(|iwad| counted_things(iwad, patches, extra_args)) else {
-        return stats;
-    };
-    for path in iwad.into_iter().chain(files.iter().map(String::as_str)) {
+    map: &str,
+    counted: &CountedThings,
+) -> Option<MapStats> {
+    let paths = iwad.into_iter().chain(files.iter().map(String::as_str));
+    let (wad, group) = paths.rev().find_map(|path| {
+        if is_pk3(path) {
+            return read_pk3_map(&mut open_pk3(path)?, map);
+        }
         if !is_wad(path) {
-            continue;
+            return None;
         }
-        let Ok(wad) = Wad::from_path_mapped(path) else {
-            continue;
-        };
-        for group in wad.map_groups() {
-            if !is_map_lump(&group.name) {
-                continue;
-            }
-            match detect_map_format(&wad, &group) {
-                MapFormat::Doom => {
-                    let things = map_lump(&wad, &group, "THINGS");
-                    let sectors = map_lump(&wad, &group, "SECTORS");
-                    stats.insert(group.name, count_map(things, sectors, &counted));
-                }
-                _ => {
-                    stats.remove(&group.name);
-                }
-            }
+        let wad = Wad::from_path_mapped(path).ok()?;
+        let group = wad.map_groups().into_iter().rfind(|g| g.name == map)?;
+        Some((wad, group))
+    })?;
+    let lump = |name| map_lump(&wad, &group, name);
+    let doom_secret = |special: u16| special == SECRET_SECTOR || special & BOOM_SECRET_BIT != 0;
+    let zdoom_secret = |special: u16| special & ZDOOM_SECRET_BIT != 0;
+    let (things, secrets) = match detect_map_format(&wad, &group) {
+        MapFormat::Doom => (
+            doom_things(lump("THINGS")),
+            count_sectors(&sector_specials(lump("SECTORS")), doom_secret),
+        ),
+        MapFormat::Hexen => (
+            hexen_things(lump("THINGS")),
+            count_sectors(&sector_specials(lump("SECTORS")), zdoom_secret),
+        ),
+        MapFormat::Udmf => {
+            let udmf = read_udmf(lump("TEXTMAP"));
+            let secrets = match udmf.namespace.as_str() {
+                "doom" | "heretic" | "strife" => count_sectors(&udmf.sector_specials, doom_secret),
+                _ => count_sectors(&udmf.sector_specials, zdoom_secret),
+            };
+            (udmf.things, secrets)
         }
-    }
-    stats
+        _ => return None,
+    };
+    Some(count_map(&things, secrets, counted))
 }
 
-/// Counted things by the type number maps use, `None` for games that don't count them.
+/// By vanilla rules, `None` for games that don't count them.
 fn counted_things(
     iwad: &str,
     patches: &[ThingPatch],
     extra_args: &[String],
-) -> Option<HashMap<u16, Counted>> {
+) -> Option<CountedThings> {
     let game = iwad_game(iwad);
     if matches!(game, Game::Hexen | Game::Strife) {
         return None;
@@ -191,30 +261,81 @@ fn map_lump<'a>(wad: &'a Wad, group: &MapGroup, name: &str) -> &'a [u8] {
         .map_or(&[], |lump| wad.lump_data(lump))
 }
 
-fn count_map(things: &[u8], sectors: &[u8], counted: &HashMap<u16, Counted>) -> MapStats {
-    let u16_at = |record: &[u8], at: usize| u16::from_le_bytes([record[at], record[at + 1]]);
-    let mut stats = MapStats::default();
-    for thing in things.chunks_exact(THING_SIZE) {
-        let mut flags = u16_at(thing, 8);
-        if flags & RESERVED != 0 {
-            flags &= VANILLA_FLAGS;
-        }
-        if flags & NOT_SINGLE_PLAYER != 0 {
-            continue;
-        }
-        let totals = match counted.get(&u16_at(thing, 6)) {
-            Some(Counted::Monster) if flags & FRIEND == 0 => &mut stats.monsters,
-            Some(Counted::Item) => &mut stats.items,
-            _ => continue,
+fn u16_at(record: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([record[at], record[at + 1]])
+}
+
+/// Skills 1 and 2 share a flag, as do 4 and 5.
+fn skills_by_flags(flags: u16) -> [bool; 5] {
+    [0, 0, 1, 2, 2].map(|bit| flags >> bit & 1 != 0)
+}
+
+fn doom_things(lump: &[u8]) -> Vec<MapThing> {
+    (lump.chunks_exact(THING_SIZE))
+        .map(|thing| {
+            let mut flags = u16_at(thing, 8);
+            if flags & RESERVED != 0 {
+                flags &= VANILLA_FLAGS;
+            }
+            MapThing {
+                id: u16_at(thing, 6),
+                skills: skills_by_flags(flags),
+                is_single_player: flags & NOT_SINGLE_PLAYER == 0,
+                is_friend: flags & FRIEND != 0,
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+fn hexen_things(lump: &[u8]) -> Vec<MapThing> {
+    (lump.chunks_exact(HEXEN_THING_SIZE))
+        .map(|thing| {
+            let flags = u16_at(thing, 12);
+            MapThing {
+                id: u16_at(thing, 10),
+                skills: skills_by_flags(flags),
+                is_single_player: flags & HEXEN_SINGLE_PLAYER != 0,
+                is_friend: flags & HEXEN_FRIEND != 0,
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+fn sector_specials(lump: &[u8]) -> Vec<u16> {
+    (lump.chunks_exact(SECTOR_SIZE))
+        .map(|sector| u16_at(sector, 22))
+        .collect()
+}
+
+fn count_sectors(specials: &[u16], is_secret: impl Fn(u16) -> bool) -> usize {
+    (specials.iter()).filter(|&&s| is_secret(s)).count()
+}
+
+fn count_map(things: &[MapThing], secret_sectors: usize, counted: &CountedThings) -> MapStats {
+    let mut stats = MapStats {
+        secrets: [secret_sectors; 5],
+        ..Default::default()
+    };
+    for thing in things.iter().filter(|t| t.is_single_player) {
+        let add = |totals: &mut [usize; 5]| {
+            for (total, appears) in totals.iter_mut().zip(thing.skills) {
+                *total += usize::from(appears);
+            }
         };
-        for (skill_idx, total) in totals.iter_mut().enumerate() {
-            *total += usize::from(flags >> skill_idx & 1);
+        if thing.is_secret {
+            add(&mut stats.secrets);
+        }
+        match counted.get(&thing.id) {
+            Some(Counted::Monster) if !thing.is_friend && !thing.is_uncounted => {
+                add(&mut stats.monsters);
+            }
+            Some(Counted::Item) if !thing.is_uncounted => add(&mut stats.items),
+            Some(Counted::Secret) => add(&mut stats.secrets),
+            _ => {}
         }
     }
-    stats.secrets = (sectors.chunks_exact(SECTOR_SIZE))
-        .map(|sector| u16_at(sector, 22))
-        .filter(|&special| special == SECRET_SECTOR || special & BOOM_SECRET_BIT != 0)
-        .count();
     stats
 }
 
@@ -290,10 +411,45 @@ mod tests {
             })
             .collect();
         let counted = counted_things("/g/DOOM2.WAD", &[], &[]).unwrap();
-        let stats = count_map(&things, &sectors, &counted);
+        let secrets = count_sectors(&sector_specials(&sectors), |s| s == 9 || s & 0x80 != 0);
+        let stats = count_map(&doom_things(&things), secrets, &counted);
         assert_eq!([1, 2, 3, 4, 5].map(|s| stats.monsters(s)), [1, 1, 2, 2, 2]);
         assert_eq!([1, 2, 3, 4, 5].map(|s| stats.items(s)), [0, 0, 1, 1, 1]);
-        assert_eq!(stats.secrets, 3);
+        assert_eq!(stats.secrets(4), 3);
+    }
+
+    #[test]
+    fn hexen_format_things() {
+        let mut thing = vec![0; HEXEN_THING_SIZE];
+        thing[10..12].copy_from_slice(&3001u16.to_le_bytes());
+        thing[12..14].copy_from_slice(&(0b110 | HEXEN_SINGLE_PLAYER).to_le_bytes());
+        let things = hexen_things(&thing);
+        assert_eq!(things[0].id, 3001);
+        assert_eq!(things[0].skills, [false, false, true, true, true]);
+        assert!(things[0].is_single_player && !things[0].is_friend);
+    }
+
+    #[test]
+    fn dehacked_changes_what_zdoom_counts() {
+        let texts = MapTexts {
+            thing_patches: vec![
+                patch(12, "bits", "SOLID+SHOOTABLE"), // Imp
+                patch(13, "id #", "20001"),           // Demon
+                patch(145, "id #", "20002"),
+                patch(145, "bits", "COUNTKILL"),
+            ],
+            ..Default::default()
+        };
+        let counted = read_counted_things(Some("/g/doom2.wad"), &texts, &[], true).unwrap();
+        let monster = Some(Counted::Monster);
+        for (id, expected) in [
+            (3001, None),
+            (3002, None),
+            (20001, monster),
+            (20002, monster),
+        ] {
+            assert_eq!(counted.get(&id).copied(), expected, "{id}");
+        }
     }
 
     #[test]

@@ -19,7 +19,7 @@ use crate::{
     helpers::wrap_index_offset,
     launch::{Run, run_active_profile},
     levelstat::{LevelstatSession, fitting_sessions, levelstat_map},
-    mapstats::read_map_stats,
+    mapstats::{read_counted_things, read_map_stats},
     maptexts::read_map_texts,
     profile::{Launch, Profile},
     screens::Screen,
@@ -38,7 +38,7 @@ const SELECT_MAP: &str = "Select a map first";
 const MAP_HEIGHT: u16 = 1 + SECTION_CHROME;
 const MAP_INFO_HEIGHT: u16 = 4 + SECTION_CHROME;
 
-/// Reads the maps and what is shown about them once, as the screen opens.
+/// Reads the maps and what is shown about them once, as the screen opens, except for totals.
 pub fn open_warp_screen(state: &mut State) {
     let Some(profile) = state.profiles.get(state.active_profile_idx) else {
         return;
@@ -60,15 +60,31 @@ pub fn open_warp_screen(state: &mut State) {
     state.warp_maps_source = source.map(String::from);
     state.warp_maps = maps;
     let texts = read_map_texts(profile.iwad.as_deref(), &profile.files);
-    state.warp_map_stats = read_map_stats(
+    state.warp_counted_things = read_counted_things(
         profile.iwad.as_deref(),
-        &profile.files,
-        &texts.thing_patches,
+        &texts,
         &profile.extra_args_list(),
+        (profile.sourceport.as_ref()).is_some_and(|s| s.is_zdoom_based()),
     );
+    state.warp_map_stats.clear();
     state.warp_map_names = texts.names;
     state.warp_map_pars = texts.pars;
     state.active_screen = Screen::Warp;
+    load_selected_map_stats(state);
+}
+
+/// Totals are read for one map at a time, as unpacking all maps of a pk3 takes seconds.
+fn load_selected_map_stats(state: &mut State) {
+    let profile = &state.profiles[state.active_profile_idx];
+    let Some(map) = selected_map(state, profile) else {
+        return;
+    };
+    if state.warp_map_stats.contains_key(&map) {
+        return;
+    }
+    let stats = (state.warp_counted_things.as_ref())
+        .and_then(|c| read_map_stats(profile.iwad.as_deref(), &profile.files, &map, c));
+    state.warp_map_stats.insert(map, stats);
 }
 
 /// "MAP15 - Industrial Zone", or just "MAP15" without a known name.
@@ -494,7 +510,9 @@ fn render_map_list(
 /// Totals of the selected map on the skill a warp would use, "-" for what isn't known.
 fn render_map_info(state: &State, frame: &mut Frame, area: Rect, profile: &Profile) {
     let map = selected_map(state, profile);
-    let stats = map.as_ref().and_then(|m| state.warp_map_stats.get(m));
+    let stats = map
+        .as_ref()
+        .and_then(|m| state.warp_map_stats.get(m)?.as_ref());
     let par = map.as_ref().and_then(|m| state.warp_map_pars.get(m));
     let skill = profile.warp_skill();
     let line = |label: &'static str, value: Option<String>| {
@@ -507,7 +525,7 @@ fn render_map_info(state: &State, frame: &mut Frame, area: Rect, profile: &Profi
     let lines = vec![
         line("Monsters: ", stats.map(|s| s.monsters(skill).to_string())),
         line("Items:    ", stats.map(|s| s.items(skill).to_string())),
-        line("Secrets:  ", stats.map(|s| s.secrets.to_string())),
+        line("Secrets:  ", stats.map(|s| s.secrets(skill).to_string())),
         line(
             "Par time: ",
             par.map(|s| format!("{}:{:02}", s / 60, s % 60)),
@@ -523,6 +541,13 @@ fn render_map_info(state: &State, frame: &mut Frame, area: Rect, profile: &Profi
 }
 
 pub fn handle_warp_screen_event(event: &Event, state: &mut State, terminal: &mut DefaultTerminal) {
+    handle_key(event, state, terminal);
+    if matches!(state.active_screen, Screen::Warp) {
+        load_selected_map_stats(state);
+    }
+}
+
+fn handle_key(event: &Event, state: &mut State, terminal: &mut DefaultTerminal) {
     let Event::Key(k) = event else {
         return;
     };
@@ -542,7 +567,7 @@ pub fn handle_warp_screen_event(event: &Event, state: &mut State, terminal: &mut
     let warp = &mut profile.warp;
     match k.code {
         KeyCode::Esc | KeyCode::Char('q') => state.active_screen = Screen::Main,
-        KeyCode::Char(c) if c.is_ascii_digit() => warp.type_digit(c),
+        KeyCode::Char(c) if c.is_ascii_digit() => warp.type_digit(c, &state.warp_maps),
         KeyCode::Up | KeyCode::Down if !state.warp_maps.is_empty() => {
             let count = state.warp_maps.len();
             let current = selected_map(state, &state.profiles[state.active_profile_idx])
@@ -557,9 +582,7 @@ pub fn handle_warp_screen_event(event: &Event, state: &mut State, terminal: &mut
             let map = state.warp_maps[idx].clone();
             state.profiles[state.active_profile_idx].warp.select(&map);
         }
-        KeyCode::Backspace => {
-            warp.input.pop();
-        }
+        KeyCode::Backspace => warp.erase(),
         KeyCode::Char('e') => edit_extra_args(state),
         KeyCode::Char('c') => {
             if let Some(cmd) = warp_cmd(state, &state.profiles[state.active_profile_idx], true) {
