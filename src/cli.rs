@@ -8,18 +8,21 @@ use std::{
 use crate::{
     State,
     archive::archive_profile,
+    complevel::{Complevel, complevel_name},
     components::sectioned_list::uses_annotation,
     helpers::format_playtime,
     launch::{IGNORED_PROTON_WARNING, Run, needs_sourceport_and_iwad, play_profile},
-    profile::{Launch, Profile, WrapperMode},
+    maptexts::read_map_texts,
+    profile::{Launch, Profile, WrapperMode, extra_complevel, extra_skill, extra_tics},
     screens::{
         iwad_picker::collect_profile_iwads,
         main_screen::{STATS_DATE_FORMAT, create_new_profile},
-        proton_picker::find_installed_proton_runners,
+        proton_picker::{ProtonRunner, find_installed_proton_runners},
         sourceport_picker::collect_profile_sourceports,
     },
-    sourceport::{FlatpakApp, Sourceport, find_installed_flatpak_apps, flatpak_label},
+    sourceport::{FlatpakApp, Longtics, Sourceport, find_installed_flatpak_apps, flatpak_label},
     titles::{check_title, load_profile_files, refresh_profile},
+    warp::{SKILLS, WarpOptions},
 };
 
 pub enum FilesAction {
@@ -39,10 +42,22 @@ pub enum ExtraAction {
     Set { args: Vec<String> },
 }
 
+/// Demo options for a single warp, independent of those set on the warp screen.
+#[derive(Debug, Default, PartialEq)]
+pub struct WarpFlags {
+    record: bool,
+    // As in `WarpOptions`
+    complevel: Option<Complevel>,
+    skill: Option<u8>,
+    longtics: Option<bool>,
+    tas: bool,
+}
+
 pub enum Command {
     Help,
     List,
-    Add {
+    ListProtons,
+    Create {
         title: Option<String>,
         empty: bool,
     },
@@ -53,6 +68,21 @@ pub enum Command {
     Edit {
         query: Option<String>,
     },
+    /// `query` as in `select`; the selected profile when `None`. Clears without a `value`
+    SetSourceport {
+        query: Option<String>,
+        value: Option<String>,
+    },
+    /// `query` as in `select`; the selected profile when `None`. Clears without a `value`
+    SetIwad {
+        query: Option<String>,
+        value: Option<String>,
+    },
+    /// `query` as in `select`; the selected profile when `None`. Clears without a `value`
+    SetProton {
+        query: Option<String>,
+        value: Option<String>,
+    },
     /// `query` as in `select`; the selected profile when `None`
     Files {
         query: Option<String>,
@@ -61,6 +91,13 @@ pub enum Command {
     /// `query` as in `select`; the selected profile when `None`
     Run {
         query: Option<String>,
+    },
+    /// `query` as in `select`; the selected profile when `None`
+    Warp {
+        query: Option<String>,
+        /// Index from the list of maps, or a name; asks for one when `None`
+        map: Option<String>,
+        flags: WarpFlags,
     },
     /// `query` as in `select`; the selected profile when `None`
     Info {
@@ -82,61 +119,114 @@ pub enum Command {
 const COMMANDS: &[(&str, &str)] = &[
     ("list", "List profiles, * marks the selected one"),
     (
-        "info [INDEX|NAME]",
-        "Print details of the selected profile, or one found as with select",
+        "info [PINDEX|PNAME]",
+        "Print details of the given or selected profile",
     ),
-    ("select <INDEX>", "Select a profile by its index from list"),
+    ("select <PINDEX>", "Select a profile by index"),
     (
-        "select <NAME>",
+        "select <PNAME>",
         "Select a profile by name (case-insensitive, partial match)",
     ),
     (
-        "add [TITLE]",
-        "Add a profile and select it, asking for its sourceport, IWAD and Proton",
+        "create [TITLE]",
+        "Create a profile and select it, asking for its sourceport, IWAD and Proton",
     ),
     (
-        "add [TITLE] -e|--empty",
-        "Add a profile without sourceport, IWAD and Proton, silently",
+        "create [TITLE] -e|--empty",
+        "Create a profile without sourceport, IWAD and Proton, silently",
     ),
     (
-        "edit [INDEX|NAME]",
-        "Change the sourceport, IWAD and Proton of the selected profile, or one found as with select",
+        "edit [PINDEX|PNAME]",
+        "Change the sourceport, IWAD and Proton of the given or selected profile, asking for each",
     ),
     (
-        "files [INDEX|NAME]",
-        "List files of the selected profile, or one found as with select",
+        "set-sourceport [PINDEX|PNAME] <PATH|FLATPAK>",
+        "Set the sourceport for the given or selected profile to a file, or a flatpak app by its id or name",
     ),
-    ("files [INDEX|NAME] add <PATH>...", "Add files to it"),
     (
-        "files [INDEX|NAME] delete <INDEX|NAME>",
-        "Remove a file from it, found by index or partial file name",
+        "set-sourceport [PINDEX|PNAME] -c|--clear",
+        "Clear the sourceport of the given or selected profile",
+    ),
+    (
+        "set-iwad [PINDEX|PNAME] <PATH>",
+        "Set the IWAD for the given or selected profile",
+    ),
+    (
+        "set-iwad [PINDEX|PNAME] -c|--clear",
+        "Clear the IWAD of the given or selected profile",
+    ),
+    (
+        "set-proton [PINDEX|PNAME] <RINDEX|RNAME>",
+        "Set the Proton runner for the given or selected profile",
+    ),
+    (
+        "set-proton [PINDEX|PNAME] -c|--clear",
+        "Clear the Proton runner of the given or selected profile",
+    ),
+    (
+        "list-protons",
+        "List installed Proton runners, * marks the one of the selected profile",
+    ),
+    (
+        "files [PINDEX|PNAME]",
+        "List files of the given or selected profile",
+    ),
+    (
+        "files [PINDEX|PNAME] add <PATH>...",
+        "Add files to the given or selected profile",
+    ),
+    (
+        "files [PINDEX|PNAME] delete <FINDEX|FNAME>",
+        "Remove a file from the given or selected profile",
     ),
     (
         "delete [-f|--force]",
         "Delete the selected profile; --force skips confirmation",
     ),
     (
-        "delete <INDEX|NAME> [-f]",
-        "Delete a profile found the same way as with select",
+        "delete <PINDEX|PNAME> [-f|--force]",
+        "Delete the given profile; --force skips confirmation",
+    ),
+    ("run [PINDEX|PNAME]", "Run the given or selected profile"),
+    (
+        "warp [PINDEX|PNAME] [WARP_OPTIONS]",
+        "Run the given or selected profile on a map chosen from a list",
     ),
     (
-        "run [INDEX|NAME]",
-        "Run the selected profile, or one found the same way as with select",
+        "warp <PINDEX|PNAME> <MINDEX|MNAME> [WARP_OPTIONS]",
+        "Run the given profile on the given map",
     ),
     (
-        "cmd [INDEX|NAME]",
-        "Print the commandline of the selected profile, or one found as with select",
-    ),
-    ("cmd [INDEX|NAME] extra", "Print its extra commandline args"),
-    (
-        "cmd [INDEX|NAME] extra <ARGS>...",
-        "Replace its extra commandline args",
+        "cmd [PINDEX|PNAME]",
+        "Print the commandline of the given or selected profile",
     ),
     (
-        "cmd [INDEX|NAME] extra -c|--clear",
-        "Clear its extra commandline args",
+        "cmd [PINDEX|PNAME] extra",
+        "Print extra commandline args of the given or selected profile",
+    ),
+    (
+        "cmd [PINDEX|PNAME] extra <ARGS>...",
+        "Replace extra commandline args of the given or selected profile",
+    ),
+    (
+        "cmd [PINDEX|PNAME] extra -c|--clear",
+        "Clear extra commandline args of the given or selected profile",
     ),
     ("help", "Print help"),
+];
+
+const WARP_OPTIONS: &[(&str, &str)] = &[
+    ("--record", "Record a demo"),
+    (
+        "--complevel <NAME>",
+        "Complevel: vanilla, boom, mbf or mbf21; automatic by default",
+    ),
+    ("--skill <1-5>", "Skill, 4 by default"),
+    (
+        "--longtics, --shorttics",
+        "Turning precision, automatic by default",
+    ),
+    ("--tas", "Record with -tas, which allows rewind and such"),
 ];
 
 const OPTIONS: &[(&str, &str)] = &[
@@ -152,6 +242,7 @@ const HOTKEY: &str = "33"; // hotkey_fg, yellow
 const CYAN: &str = "36"; // wrapper_off
 const BLUE: &str = "34"; // file_secondary
 const MAGENTA: &str = "35"; // sourceport, proton_version
+const DEFAULT_COLOR: &str = "39"; // profile_secondary
 const DARK_GRAY: &str = "90"; // proton_annotation, placeholder
 // Everything else follows cargo and its clap help:
 const HEADER: &str = "1;92";
@@ -198,7 +289,11 @@ pub fn print_help() {
     println!("Profile organizer and launcher for Doom engine games");
     println!();
     println!("{}", usage());
-    for (heading, rows) in [("Commands:", COMMANDS), ("Options:", OPTIONS)] {
+    for (heading, rows) in [
+        ("Commands:", COMMANDS),
+        ("Warp options:", WARP_OPTIONS),
+        ("Options:", OPTIONS),
+    ] {
         let width = rows.iter().map(|(spec, _)| spec.len()).max().unwrap_or(0);
         println!();
         println!("{}", paint(HEADER, heading));
@@ -284,6 +379,97 @@ fn missing_argument(spec: &str) -> String {
     )
 }
 
+/// Parses `[PINDEX|PNAME] <value>` or `[PINDEX|PNAME] -c|--clear` into the profile query and
+/// the value, `None` to clear.
+fn parse_set_args(
+    args: Vec<String>,
+    value_spec: &str,
+) -> Result<(Option<String>, Option<String>), String> {
+    let (mut positional, mut clear) = (Vec::new(), false);
+    for arg in args {
+        let allowed = if clear { 1 } else { 2 };
+        match arg.as_str() {
+            "-c" | "--clear" if positional.len() < 2 => clear = true,
+            _ if arg.starts_with('-') || positional.len() >= allowed => {
+                return Err(format!("unexpected argument {} found", quote(&arg)));
+            }
+            _ => positional.push(arg),
+        }
+    }
+    let value = if clear {
+        None
+    } else {
+        Some(
+            positional
+                .pop()
+                .ok_or_else(|| missing_argument(value_spec))?,
+        )
+    };
+    Ok((positional.pop(), value))
+}
+
+fn parse_warp_args(args: Vec<String>) -> Result<Command, String> {
+    let (mut positional, mut flags) = (Vec::new(), WarpFlags::default());
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let (name, inline_value) = match arg.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (name, Some(value.to_string())),
+            _ => (arg.as_str(), None),
+        };
+        let has_inline_value = inline_value.is_some();
+        let mut value = |spec: &str| {
+            inline_value.clone().or_else(|| args.next()).ok_or_else(|| {
+                let spec = quote(spec);
+                format!("a value is required for {spec} but none was supplied")
+            })
+        };
+        match name {
+            "--complevel" => {
+                let value = value("--complevel <NAME>")?;
+                flags.complevel = Some(parse_complevel_name(&value)?);
+            }
+            "--skill" => {
+                let value = value("--skill <1-5>")?;
+                let skill = value.parse().ok().filter(|s| SKILLS.contains(s));
+                flags.skill = Some(skill.ok_or_else(|| {
+                    format!(
+                        "invalid skill {}, expected a number from 1 to 5",
+                        quote(&value)
+                    )
+                })?);
+            }
+            _ if has_inline_value => {
+                return Err(format!("unexpected argument {} found", quote(&arg)));
+            }
+            "--record" => flags.record = true,
+            "--longtics" => flags.longtics = Some(true),
+            "--shorttics" => flags.longtics = Some(false),
+            "--tas" => flags.tas = true,
+            _ if arg.starts_with('-') || positional.len() == 2 => {
+                return Err(format!("unexpected argument {} found", quote(&arg)));
+            }
+            _ => positional.push(arg),
+        }
+    }
+    let mut positional = positional.into_iter();
+    Ok(Command::Warp {
+        query: positional.next(),
+        map: positional.next(),
+        flags,
+    })
+}
+
+fn parse_complevel_name(value: &str) -> Result<Complevel, String> {
+    (Complevel::ALL.into_iter().flatten())
+        .find(|&c| complevel_name(c).eq_ignore_ascii_case(value))
+        .ok_or_else(|| {
+            format!(
+                "invalid complevel {}, expected vanilla, boom, mbf or mbf21",
+                quote(value)
+            )
+        })
+}
+
 /// Parses what follows the command name.
 pub fn parse_command(name: &str, args: Vec<String>) -> Result<Command, String> {
     let own_args = || {
@@ -300,7 +486,9 @@ pub fn parse_command(name: &str, args: Vec<String>) -> Result<Command, String> {
         "help" => Ok(Command::Help),
         "list" if args.is_empty() => Ok(Command::List),
         "list" => Err(too_many(&args, 0)),
-        "add" => {
+        "list-protons" if args.is_empty() => Ok(Command::ListProtons),
+        "list-protons" => Err(too_many(&args, 0)),
+        "create" => {
             let (mut title, mut empty) = (None, false);
             for arg in args {
                 match arg.as_str() {
@@ -309,17 +497,29 @@ pub fn parse_command(name: &str, args: Vec<String>) -> Result<Command, String> {
                     _ => title = Some(arg),
                 }
             }
-            Ok(Command::Add { title, empty })
+            Ok(Command::Create { title, empty })
         }
         "select" => match <[String; 1]>::try_from(args) {
             Ok([query]) => Ok(Command::Select { query }),
-            Err(args) if args.is_empty() => Err(missing_argument("<INDEX|NAME>")),
+            Err(args) if args.is_empty() => Err(missing_argument("<PINDEX|PNAME>")),
             Err(args) => Err(too_many(&args, 1)),
         },
         "edit" if args.len() <= 1 => Ok(Command::Edit {
             query: args.into_iter().next(),
         }),
         "edit" => Err(too_many(&args, 1)),
+        "set-sourceport" => {
+            let (query, value) = parse_set_args(args, "<PATH|FLATPAK>")?;
+            Ok(Command::SetSourceport { query, value })
+        }
+        "set-iwad" => {
+            let (query, value) = parse_set_args(args, "<PATH>")?;
+            Ok(Command::SetIwad { query, value })
+        }
+        "set-proton" => {
+            let (query, value) = parse_set_args(args, "<RINDEX|RNAME>")?;
+            Ok(Command::SetProton { query, value })
+        }
         "files" => {
             let mut args = args.into_iter().peekable();
             let query = args.next_if(|a| a != "add" && a != "delete");
@@ -334,7 +534,7 @@ pub fn parse_command(name: &str, args: Vec<String>) -> Result<Command, String> {
                 }
                 Some("delete") => match (args.next(), args.next()) {
                     (Some(query), None) => FilesAction::Delete { query },
-                    (None, _) => return Err(missing_argument("<INDEX|NAME>")),
+                    (None, _) => return Err(missing_argument("<FINDEX|FNAME>")),
                     (_, Some(extra)) => return Err(unexpected(&extra)),
                 },
                 Some(other) => return Err(unexpected(other)),
@@ -345,6 +545,7 @@ pub fn parse_command(name: &str, args: Vec<String>) -> Result<Command, String> {
             query: args.into_iter().next(),
         }),
         "run" => Err(too_many(&args, 1)),
+        "warp" => parse_warp_args(args),
         "info" if args.len() <= 1 => Ok(Command::Info {
             query: args.into_iter().next(),
         }),
@@ -392,7 +593,13 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
             list_profiles(state);
             Ok(false)
         }
-        Command::Add { title, empty } => {
+        Command::ListProtons => {
+            let current = (state.profiles.get(state.active_profile_idx))
+                .and_then(|p| p.umu_protonpath.as_deref());
+            print_protons(state, &find_installed_proton_runners(), current);
+            Ok(false)
+        }
+        Command::Create { title, empty } => {
             let title = title.filter(|t| !t.trim().is_empty());
             if let Some(title) = &title {
                 check_title(state, None, title.trim())?;
@@ -424,7 +631,7 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
                 println!();
                 println!(
                     "{} `{}`",
-                    label("Added profile"),
+                    label("Created profile"),
                     state.profiles[idx].display_title()
                 );
             }
@@ -444,7 +651,7 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
             let current_protonpath = current.umu_protonpath.clone();
             let protonpath = ask_proton(state, &sourceport, current_protonpath.as_deref())?;
             if current_protonpath.is_some() && !proton_applies(&sourceport) {
-                print_warning("umu-run turned off, as the sourceport is not a Windows executable");
+                print_warning(PROTON_TURNED_OFF_WARNING);
             }
             let profile = &mut state.profiles[idx];
             profile.umu_protonpath = protonpath;
@@ -459,6 +666,63 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
             );
             state.last_sourceport = sourceport.or(state.last_sourceport.take());
             state.last_iwad_path = iwad.or(state.last_iwad_path.take());
+            Ok(true)
+        }
+        Command::SetSourceport { query, value } => {
+            let idx = find_profile_or_selected(state, query)?;
+            let sourceport = value.map(|v| find_sourceport(&v)).transpose()?;
+            let profile = &mut state.profiles[idx];
+            if !proton_applies(&sourceport) && profile.umu_protonpath.take().is_some() {
+                print_warning(PROTON_TURNED_OFF_WARNING);
+            }
+            profile.sourceport = sourceport.clone();
+            match &sourceport {
+                Some(sourceport) => {
+                    let (_, name, annotation) = sourceport_label(sourceport);
+                    println!("{} `{name}`{annotation}", label("Set sourceport"));
+                }
+                None => println!("{}", label("Cleared sourceport")),
+            }
+            state.last_sourceport = sourceport.or(state.last_sourceport.take());
+            Ok(true)
+        }
+        Command::SetIwad { query, value } => {
+            let idx = find_profile_or_selected(state, query)?;
+            let iwad = match value {
+                Some(path) => Some(
+                    existing_file(&path)?
+                        .ok_or_else(|| format!("no such file {}", quote(&path)))?,
+                ),
+                None => None,
+            };
+            state.profiles[idx].iwad = iwad.clone();
+            refresh_profile(state, idx);
+            match &iwad {
+                Some(iwad) => println!("{} `{iwad}`", label("Set IWAD")),
+                None => println!("{}", label("Cleared IWAD")),
+            }
+            state.last_iwad_path = iwad.or(state.last_iwad_path.take());
+            Ok(true)
+        }
+        Command::SetProton { query, value } => {
+            let idx = find_profile_or_selected(state, query)?;
+            let profile = &mut state.profiles[idx];
+            let Some(value) = value else {
+                profile.umu_protonpath = None;
+                println!("{}", label("Cleared Proton"));
+                return Ok(true);
+            };
+            if !proton_applies(&profile.sourceport) {
+                return Err(format!(
+                    "sourceport of profile {} is not a Windows executable, so it can't use Proton",
+                    quote(profile.display_title())
+                ));
+            }
+            let runners = find_installed_proton_runners();
+            let names: Vec<&str> = runners.iter().map(ProtonRunner::name).collect();
+            let runner = &runners[find_by_query(&names, &value, "Proton runner")?];
+            profile.umu_protonpath = Some(runner.path.to_string_lossy().into_owned());
+            println!("{} `{}`", label("Set Proton"), runner.name());
             Ok(true)
         }
         Command::Files { query, action } => {
@@ -507,6 +771,52 @@ pub fn run_command(command: Command, state: &mut State) -> Result<bool, String> 
                 print_warning(IGNORED_PROTON_WARNING);
             }
             play_profile(state, idx, Run::Play)?;
+            Ok(true)
+        }
+        Command::Warp { query, map, flags } => {
+            let idx = find_profile_or_selected(state, query)?;
+            load_profile_files(state, idx); // finds the file to read maps from
+            let profile = &mut state.profiles[idx];
+            let title = profile.display_title().to_string();
+            if profile.sourceport.is_none() || profile.iwad.is_none() {
+                return Err(needs_sourceport_and_iwad(&title));
+            }
+            let own_recording = profile.recording;
+            let mut own_options = profile.warp.clone();
+            apply_warp_flags(profile, &flags)?;
+            let (source, maps) = profile.warp_maps();
+            if maps.is_empty() {
+                return Err(format!("no maps found in profile {}", quote(&title)));
+            }
+            let labels = map_labels(profile, &maps);
+            let last_map = own_options.map(&maps);
+            let map_idx = match map {
+                Some(query) => find_map(&maps, &labels, &query)?,
+                None => match pick_map(source, &maps, &labels, last_map.as_deref())? {
+                    Some(map_idx) => map_idx,
+                    None => {
+                        println!("{}", paint(DARK_GRAY, "Cancelled"));
+                        return Ok(false);
+                    }
+                },
+            };
+            let map = &maps[map_idx];
+            println!(
+                "{} `{title}` on `{}`",
+                label("Running profile"),
+                labels[map_idx]
+            );
+            if profile.ignores_protonpath() {
+                print_warning(IGNORED_PROTON_WARNING);
+            }
+            own_options.select(map);
+            play_profile(state, idx, Run::Warp(map))?;
+            // By title, as playing may have sorted the profiles
+            if let Some(profile) = (state.profiles.iter_mut()).find(|p| p.display_title() == title)
+            {
+                profile.recording = own_recording;
+                profile.warp = own_options;
+            }
             Ok(true)
         }
         Command::Info { query } => {
@@ -767,6 +1077,122 @@ fn find_by_query(names: &[&str], query: &str, noun: &str) -> Result<usize, Strin
     }
 }
 
+/// Replaces the profile's demo options with `flags`. Fails on ones its sourceport doesn't support
+/// and warns of ones that will have no effect.
+fn apply_warp_flags(profile: &mut Profile, flags: &WarpFlags) -> Result<(), String> {
+    let unsupported = |flag: &str| {
+        Err(format!(
+            "{} is not supported by the sourceport, or not with this IWAD and complevel",
+            quote(flag)
+        ))
+    };
+    profile.recording = flags.record;
+    profile.warp = WarpOptions {
+        complevel: flags.complevel,
+        skill: flags.skill,
+        longtics: flags.longtics,
+        tas: flags.tas,
+        ..Default::default()
+    };
+    if flags.record && !profile.supports_demos() {
+        return unsupported("--record");
+    }
+    if flags.complevel.is_some()
+        && !(profile.supports_complevel() && profile.usable_complevel().is_some())
+    {
+        return unsupported("--complevel");
+    }
+    if let Some(longtics) = flags.longtics {
+        let is_default = longtics && profile.longtics_support() == Longtics::Always;
+        if !is_default && profile.usable_longtics().is_none() {
+            return unsupported(if longtics {
+                "--longtics"
+            } else {
+                "--shorttics"
+            });
+        }
+    }
+    if flags.tas && !profile.supports_tas() {
+        return unsupported("--tas");
+    }
+
+    let extra_args = profile.extra_args_list();
+    for (is_overridden, flag, extra_arg) in [
+        (
+            flags.complevel.is_some(),
+            "--complevel",
+            extra_complevel(&extra_args),
+        ),
+        (flags.skill.is_some(), "--skill", extra_skill(&extra_args)),
+        (
+            flags.longtics == Some(true),
+            "--longtics",
+            extra_tics(&extra_args).filter(|a| a != "-longtics"),
+        ),
+        (
+            flags.longtics == Some(false),
+            "--shorttics",
+            extra_tics(&extra_args).filter(|a| a != "-shorttics"),
+        ),
+    ] {
+        if let Some(extra_arg) = extra_arg.filter(|_| is_overridden) {
+            print_warning(&format!(
+                "{} has no effect, as the profile's extra args have {}",
+                quote(flag),
+                quote(extra_arg)
+            ));
+        }
+    }
+    for (is_given, flag) in [
+        (flags.longtics == Some(true), "--longtics"),
+        (flags.tas, "--tas"),
+    ] {
+        if is_given && !flags.record {
+            print_warning(&format!("{} has no effect without recording", quote(flag)));
+        }
+    }
+    Ok(())
+}
+
+/// "MAP15 - Industrial Zone", or just "MAP15" without a known name.
+fn map_labels(profile: &Profile, maps: &[String]) -> Vec<String> {
+    let names = read_map_texts(profile.iwad.as_deref(), &profile.files).names;
+    // Names line up after the longest lump name, e.g. MAP15 beside MAP116
+    let width = maps.iter().map(String::len).max().unwrap_or(0);
+    (maps.iter())
+        .map(|map| match names.get(map) {
+            Some(name) => format!("{map:width$} - {name}"),
+            None => map.clone(),
+        })
+        .collect()
+}
+
+/// As `find_by_query`, but a whole lump name finds its map even if it's part of other labels,
+/// as MAP11 is of MAP116.
+fn find_map(maps: &[String], labels: &[String], query: &str) -> Result<usize, String> {
+    if let Some(idx) = maps.iter().position(|m| m.eq_ignore_ascii_case(query)) {
+        return Ok(idx);
+    }
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    find_by_query(&labels, query, "map")
+}
+
+/// `value` is a path to an existing file, or the id or name of an installed flatpak app;
+/// ids and names match case-insensitively.
+fn find_sourceport(value: &str) -> Result<Sourceport, String> {
+    if let Some(path) = existing_file(value)? {
+        return Ok(Sourceport::Executable(path));
+    }
+    let apps = find_installed_flatpak_apps();
+    let lowercase_value = value.to_lowercase();
+    // An id stands for the app's default command, its other ones are found by name
+    (apps.iter())
+        .find(|app| app.command.is_none() && app.id.to_lowercase() == lowercase_value)
+        .or_else(|| (apps.iter()).find(|app| app.name.to_lowercase() == lowercase_value))
+        .map(FlatpakApp::to_sourceport)
+        .ok_or_else(|| format!("no such file or flatpak app {}", quote(value)))
+}
+
 /// Color code, text and annotation, as listed in menus.
 fn sourceport_label(sourceport: &Sourceport) -> (&'static str, String, String) {
     match sourceport {
@@ -910,9 +1336,64 @@ fn pick_iwad(state: &State, current: Option<&Option<String>>) -> Result<Option<S
     }
 }
 
+/// Index of the chosen map, `None` if cancelled. Marks `last_map`.
+fn pick_map(
+    source: Option<&str>,
+    maps: &[String],
+    labels: &[String],
+    last_map: Option<&str>,
+) -> Result<Option<usize>, String> {
+    let max = maps.len();
+    println!(
+        "{}",
+        paint(HEADER, format!("Maps ({})", source.map_or("", file_name)))
+    );
+    for (i, (map, label)) in maps.iter().zip(labels).enumerate() {
+        let is_current = last_map == Some(map.as_str());
+        print_option(i + 1, max, DEFAULT_COLOR, label, "", is_current);
+    }
+    println!();
+    print_option(0, max, CYAN, "Cancel", "", false);
+    // Without keeping the current one on empty input, so that EOF doesn't start the game
+    let choice = ask_choice(max, false)?;
+    Ok(choice.and_then(|n| n.checked_sub(1)))
+}
+
+const PROTON_TURNED_OFF_WARNING: &str =
+    "umu-run turned off, as the sourceport is not a Windows executable";
+
 /// Only Windows builds need Proton.
 fn proton_applies(sourceport: &Option<Sourceport>) -> bool {
     (sourceport.as_ref()).is_some_and(Sourceport::is_windows_executable)
+}
+
+fn print_protons(state: &State, runners: &[ProtonRunner], current: Option<&str>) {
+    // Runners are sorted by source, so each section is a contiguous run
+    let mut source = None;
+    for (i, runner) in runners.iter().enumerate() {
+        if source != Some(runner.source) {
+            if source.is_some() {
+                println!();
+            }
+            source = Some(runner.source);
+            let heading = format!("Proton ({})", runner.source.label());
+            println!("{}", paint(HEADER, heading));
+        }
+        let path = runner.path.to_string_lossy();
+        let uses = (state.profiles.iter())
+            .filter(|p| p.umu_protonpath.as_deref() == Some(&path))
+            .count();
+        let uses = uses_annotation(uses).unwrap_or_default();
+        let is_current = current == Some(&path);
+        print_option(
+            i + 1,
+            runners.len(),
+            MAGENTA,
+            runner.name(),
+            &uses,
+            is_current,
+        );
+    }
 }
 
 /// Proton for `sourceport`, if it applies: picked from the list straight away when there's
@@ -933,21 +1414,8 @@ fn ask_proton(
     }
     let runners = find_installed_proton_runners();
     let max = runners.len();
-    // Runners are sorted by source, so each section is a contiguous run
-    let mut source = None;
-    for (i, runner) in runners.iter().enumerate() {
-        if source != Some(runner.source) {
-            source = Some(runner.source);
-            print_heading(&format!("Proton ({})", runner.source.label()));
-        }
-        let path = runner.path.to_string_lossy();
-        let uses = (state.profiles.iter())
-            .filter(|p| p.umu_protonpath.as_deref() == Some(&path))
-            .count();
-        let uses = uses_annotation(uses).unwrap_or_default();
-        let is_current = current == Some(&path);
-        print_option(i + 1, max, MAGENTA, runner.name(), &uses, is_current);
-    }
+    println!();
+    print_protons(state, &runners, current);
     println!();
     print_option(0, max, CYAN, "None", "", false);
     Ok(match ask_choice(max, current.is_some())? {
@@ -1031,4 +1499,112 @@ fn confirm(question: &str) -> Result<bool, String> {
     let answer =
         read_answer(&format!("{question} {} ", paint(DARK_GRAY, "[y/N]")))?.unwrap_or_default();
     Ok(matches!(answer.to_lowercase().as_str(), "y" | "yes"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_by_query() {
+        let maps = ["MAP07", "MAP11", "MAP116"].map(String::from);
+        let labels = ["MAP07  - Dead Simple", "MAP11  - Circle", "MAP116"].map(String::from);
+        let find = |query| find_map(&maps, &labels, query).ok();
+        assert_eq!(find("1"), Some(0));
+        assert_eq!(find("7"), None);
+        assert_eq!(find("map11"), Some(1));
+        assert_eq!(find("simple"), Some(0));
+        assert_eq!(find("map1"), None);
+    }
+
+    #[test]
+    fn warp_args() {
+        let parse = |args: &str| match parse_warp_args(args.split(' ').map(String::from).collect())
+        {
+            Ok(Command::Warp { query, map, flags }) => Some((query, map, flags)),
+            _ => None,
+        };
+        let some = |s: &str| Some(s.to_string());
+        let (query, map, flags) =
+            parse("--record 2 --complevel MBF21 --skill=5 7 --shorttics --tas").unwrap();
+        assert_eq!((query, map), (some("2"), some("7")));
+        let expected = WarpFlags {
+            record: true,
+            complevel: Some(Complevel::Mbf21),
+            skill: Some(5),
+            longtics: Some(false),
+            tas: true,
+        };
+        assert_eq!(flags, expected);
+        assert_eq!(parse("2").unwrap().2, WarpFlags::default());
+        for invalid in [
+            "1 2 3",
+            "--skill 6",
+            "--skill",
+            "--complevel boomer",
+            "--tas=1",
+            "-r",
+        ] {
+            assert!(parse(invalid).is_none(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn warp_flags_replace_own_options_and_need_support() {
+        let apply = |port: &str, flags: WarpFlags| {
+            let mut profile = Profile {
+                sourceport: Some(Sourceport::Executable(port.into())),
+                iwad: Some("/g/doom2.wad".into()),
+                recording: true,
+                warp: WarpOptions {
+                    skill: Some(1),
+                    tas: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            apply_warp_flags(&mut profile, &flags).map(|()| profile)
+        };
+        let record_tas = || WarpFlags {
+            record: true,
+            tas: true,
+            ..Default::default()
+        };
+        let profile = apply("/usr/bin/uzdoom", WarpFlags::default()).unwrap();
+        assert!(!profile.recording && !profile.warp.tas && profile.warp.skill.is_none());
+        let profile = apply("/usr/bin/dsda-doom", record_tas()).unwrap();
+        assert!(profile.recording && profile.warp.tas);
+        assert!(apply("/usr/bin/crispy-doom", record_tas()).is_err());
+        assert!(apply("/usr/bin/uzdoom", record_tas()).is_err());
+        let longtics = |complevel| WarpFlags {
+            complevel: Some(complevel),
+            longtics: Some(true),
+            ..Default::default()
+        };
+        assert!(apply("/usr/bin/dsda-doom", longtics(Complevel::Vanilla)).is_ok());
+        assert!(apply("/usr/bin/dsda-doom", longtics(Complevel::Boom)).is_err());
+        assert!(apply("/usr/bin/woof", longtics(Complevel::Mbf21)).is_ok());
+    }
+
+    #[test]
+    fn set_args() {
+        let parse = |args: &[&str]| {
+            parse_set_args(args.iter().map(|a| a.to_string()).collect(), "<PATH>").ok()
+        };
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(parse(&["a.wad"]), Some((None, some("a.wad"))));
+        assert_eq!(parse(&["2", "a.wad"]), Some((some("2"), some("a.wad"))));
+        assert_eq!(parse(&["-c"]), Some((None, None)));
+        assert_eq!(parse(&["2", "--clear"]), Some((some("2"), None)));
+        assert_eq!(parse(&["-c", "2"]), Some((some("2"), None)));
+        for invalid in [
+            &[][..],
+            &["--unknown"],
+            &["2", "a.wad", "b.wad"],
+            &["2", "a.wad", "-c"],
+            &["-c", "2", "a.wad"],
+        ] {
+            assert_eq!(parse(invalid), None, "{invalid:?}");
+        }
+    }
 }

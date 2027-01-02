@@ -39,24 +39,40 @@ The application can also be used as a CLI. Not all TUI features are implemented 
 Usage: wadkeep [OPTIONS] [COMMAND]
 
 Commands:
-  list                                    List profiles, * marks the selected one
-  info [INDEX|NAME]                       Print details of the selected profile, or one found as with select
-  select <INDEX>                          Select a profile by its index from list
-  select <NAME>                           Select a profile by name (case-insensitive, partial match)
-  add [TITLE]                             Add a profile and select it, asking for its sourceport, IWAD and Proton
-  add [TITLE] -e|--empty                  Add a profile without sourceport, IWAD and Proton, silently
-  edit [INDEX|NAME]                       Change the sourceport, IWAD and Proton of the selected profile, or one found as with select
-  files [INDEX|NAME]                      List files of the selected profile, or one found as with select
-  files [INDEX|NAME] add <PATH>...        Add files to it
-  files [INDEX|NAME] delete <INDEX|NAME>  Remove a file from it, found by index or partial file name
-  delete [-f|--force]                     Delete the selected profile; --force skips confirmation
-  delete <INDEX|NAME> [-f]                Delete a profile found the same way as with select
-  run [INDEX|NAME]                        Run the selected profile, or one found the same way as with select
-  cmd [INDEX|NAME]                        Print the commandline of the selected profile, or one found as with select
-  cmd [INDEX|NAME] extra                  Print its extra commandline args
-  cmd [INDEX|NAME] extra <ARGS>...        Replace its extra commandline args
-  cmd [INDEX|NAME] extra -c|--clear       Clear its extra commandline args
-  help                                    Print help
+  list                                               List profiles, * marks the selected one
+  info [PINDEX|PNAME]                                Print details of the given or selected profile
+  select <PINDEX>                                    Select a profile by index
+  select <PNAME>                                     Select a profile by name (case-insensitive, partial match)
+  create [TITLE]                                     Create a profile and select it, asking for its sourceport, IWAD and Proton
+  create [TITLE] -e|--empty                          Create a profile without sourceport, IWAD and Proton, silently
+  edit [PINDEX|PNAME]                                Change the sourceport, IWAD and Proton of the given or selected profile, asking for each
+  set-sourceport [PINDEX|PNAME] <PATH|FLATPAK>       Set the sourceport for the given or selected profile to a file, or a flatpak app by its id or name
+  set-sourceport [PINDEX|PNAME] -c|--clear           Clear the sourceport of the given or selected profile
+  set-iwad [PINDEX|PNAME] <PATH>                     Set the IWAD for the given or selected profile
+  set-iwad [PINDEX|PNAME] -c|--clear                 Clear the IWAD of the given or selected profile
+  set-proton [PINDEX|PNAME] <RINDEX|RNAME>           Set the Proton runner for the given or selected profile
+  set-proton [PINDEX|PNAME] -c|--clear               Clear the Proton runner of the given or selected profile
+  list-protons                                       List installed Proton runners, * marks the one of the selected profile
+  files [PINDEX|PNAME]                               List files of the given or selected profile
+  files [PINDEX|PNAME] add <PATH>...                 Add files to the given or selected profile
+  files [PINDEX|PNAME] delete <FINDEX|FNAME>         Remove a file from the given or selected profile
+  delete [-f|--force]                                Delete the selected profile; --force skips confirmation
+  delete <PINDEX|PNAME> [-f|--force]                 Delete the given profile; --force skips confirmation
+  run [PINDEX|PNAME]                                 Run the given or selected profile
+  warp [PINDEX|PNAME] [WARP_OPTIONS]                 Run the given or selected profile on a map chosen from a list
+  warp <PINDEX|PNAME> <MINDEX|MNAME> [WARP_OPTIONS]  Run the given profile on the given map
+  cmd [PINDEX|PNAME]                                 Print the commandline of the given or selected profile
+  cmd [PINDEX|PNAME] extra                           Print extra commandline args of the given or selected profile
+  cmd [PINDEX|PNAME] extra <ARGS>...                 Replace extra commandline args of the given or selected profile
+  cmd [PINDEX|PNAME] extra -c|--clear                Clear extra commandline args of the given or selected profile
+  help                                               Print help
+
+Warp options:
+  --record                 Record a demo
+  --complevel <NAME>       Complevel: vanilla, boom, mbf or mbf21; automatic by default
+  --skill <1-5>            Skill, 4 by default
+  --longtics, --shorttics  Turning precision, automatic by default
+  --tas                    Record with -tas, which allows rewind and such
 
 Options:
   -c, --config <PATH>  Use this config file
@@ -65,7 +81,7 @@ Options:
 
 ## Disclosure
 
-Initial prototype and general project architecture fully by myself; final polish, consistency and extra features - with heavy AI assistance (Claude Opus 5.5). First commit that uses AI is [`f61ccad`](../../commit/f61ccad3cbaff3b3377c6e95eeefeb80ec6f56e0).
+Initial prototype and general project architecture by myself; final polish, consistency and extra features - with heavy AI assistance (Claude Opus 5.5). First commit that uses AI is [`f61ccad`](../../commit/f61ccad3cbaff3b3377c6e95eeefeb80ec6f56e0).
 
 ## License
 

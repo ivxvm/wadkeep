@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Monster, item and secret totals of maps in UDMF and Hexen formats
 - With ZDoom-based sourceports, monster, item and secret totals follow their rules: actors defined in DECORATE and ZSCRIPT are counted, and so are lost souls
 - Level names defined in LANGUAGE are shown, in WADs too
+- `wadkeep set-sourceport`, `set-iwad` and `set-proton` change a profile's sourceport, IWAD or Proton runner with a single command, or clear it with `--clear`
+- `wadkeep list-protons` lists installed Proton runners
+- `wadkeep warp` runs a profile on a map given by its index or name, or chosen from the list of maps. Demo options are given as `--record`, `--complevel`, `--skill`, `--longtics`, `--shorttics` and `--tas`; separately from those set on the TUI warp screen
+
+### Changed
+
+- `wadkeep add` is now `wadkeep create`
 
 ## [1.4.0] - 2026-12-25
 
